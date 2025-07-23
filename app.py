@@ -7,16 +7,19 @@ import time
 import asyncio
 from contextlib import asynccontextmanager
 
-# Import your classes
+# Import your FIXED classes
 from predict_emo import OptimizedEmotionPredictor
 from review_array_analysis import AdvancedReviewAggregator
 from place_ranking_analyzer import PlaceRankingAnalyzer
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
+# Configure comprehensive logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - [Thread-%(thread)d] - %(message)s'
+)
 logger = logging.getLogger(__name__)
 
-# Global variables to store loaded models (Singleton Pattern)
+# 🔥 GLOBAL SHARED INSTANCES (Thread-safe now!)
 emotion_predictor = None
 review_aggregator = None
 place_analyzer = None
@@ -25,8 +28,7 @@ place_analyzer = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Load models on startup and keep them in memory
-    This ensures models are loaded once and reused for all requests
+    🚀 FIXED MODEL LOADING WITH PROPER RESOURCE SHARING
     """
     global emotion_predictor, review_aggregator, place_analyzer
 
@@ -34,23 +36,23 @@ async def lifespan(app: FastAPI):
     start_time = time.time()
 
     try:
-        # Load emotion predictor (this loads the XLM-RoBERTa model)
+        # 🔥 STEP 1: Load emotion predictor (thread-safe now)
         emotion_predictor = OptimizedEmotionPredictor()
-        logger.info("✅ Emotion predictor loaded successfully")
+        logger.info("✅ Thread-safe emotion predictor loaded")
 
-        # Initialize review aggregator (uses the same predictor instance)
+        # 🔥 STEP 2: Create review aggregator (shares the same model instance)
         review_aggregator = AdvancedReviewAggregator()
-        logger.info("✅ Review aggregator initialized")
+        logger.info("✅ Thread-safe review aggregator initialized")
 
-        # Initialize place analyzer (uses the same aggregator instance)
+        # 🔥 STEP 3: Create place analyzer (shares the aggregator instance)
         place_analyzer = PlaceRankingAnalyzer(
-            aggregator_instance=review_aggregator,
-            max_workers=3  # Adjust based on your RTX 4050 6GB
+            aggregator_instance=review_aggregator,  # SHARED instance!
+            max_workers=2  # Conservative for RTX 4050 6GB
         )
-        logger.info("✅ Place analyzer initialized")
+        logger.info("✅ Thread-safe place analyzer initialized")
 
         load_time = time.time() - start_time
-        logger.info(f"🎉 All models loaded in {load_time:.2f} seconds")
+        logger.info(f"🎉 All models loaded in {load_time:.2f}s - READY FOR CONCURRENT REQUESTS!")
 
     except Exception as e:
         logger.error(f"❌ Failed to load models: {str(e)}")
@@ -58,29 +60,28 @@ async def lifespan(app: FastAPI):
 
     yield  # App runs here
 
-    # Cleanup (if needed)
     logger.info("🔄 Shutting down...")
 
 
 # Initialize FastAPI with lifespan
 app = FastAPI(
-    title="Review Sentiment Analysis API",
-    description="Advanced review sentiment analysis with place ranking",
-    version="1.0.0",
+    title="Thread-Safe Review Sentiment Analysis API",
+    description="Advanced review sentiment analysis with concurrent place ranking",
+    version="2.0.0",
     lifespan=lifespan
 )
 
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Adjust in production
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-# Pydantic models for request/response
+# Pydantic models (unchanged)
 class ReviewRequest(BaseModel):
     reviews: List[str] = Field(..., description="List of review texts", min_items=1)
     return_detailed: bool = Field(True, description="Return detailed analysis")
@@ -94,8 +95,7 @@ class PlaceReviewRequest(BaseModel):
 
 class MultiPlaceRequest(BaseModel):
     places_data: List[PlaceReviewRequest] = Field(..., description="List of places with their reviews", min_items=1)
-    ranking_method: str = Field("wilson_score",
-                                description="Ranking method: wilson_score, bayesian, confidence_weighted, hybrid")
+    ranking_method: str = Field("wilson_score", description="Ranking method")
     return_detailed: bool = Field(True, description="Return detailed analysis")
 
 
@@ -103,28 +103,29 @@ class HealthResponse(BaseModel):
     status: str
     model_loaded: bool
     gpu_available: bool
+    thread_safety: str
     timestamp: float
 
-
-# API Endpoints
 
 @app.get("/", response_model=Dict[str, str])
 async def root():
     """Root endpoint"""
     return {
-        "message": "Review Sentiment Analysis API",
+        "message": "Thread-Safe Review Sentiment Analysis API v2.0",
         "status": "running",
+        "thread_safety": "enabled",
         "docs": "/docs"
     }
 
 
 @app.get("/health", response_model=HealthResponse)
 async def health_check():
-    """Health check endpoint"""
+    """Enhanced health check with thread safety info"""
     return HealthResponse(
         status="healthy" if emotion_predictor is not None else "unhealthy",
         model_loaded=emotion_predictor is not None,
         gpu_available=emotion_predictor.model.device.type == "cuda" if emotion_predictor else False,
+        thread_safety="enabled_with_locks",
         timestamp=time.time()
     )
 
@@ -132,17 +133,16 @@ async def health_check():
 @app.post("/analyze/single-place", response_model=Dict[str, Any])
 async def analyze_single_place_reviews(request: ReviewRequest):
     """
-    Analyze reviews for a single place
-    Returns aggregated sentiment score (-1 to +1)
+    🔒 THREAD-SAFE SINGLE PLACE ANALYSIS
     """
     try:
         if review_aggregator is None:
             raise HTTPException(status_code=503, detail="Review aggregator not loaded")
 
-        logger.info(f"📝 Analyzing {len(request.reviews)} reviews for single place")
+        logger.info(f"📝 Processing {len(request.reviews)} reviews for single place")
         start_time = time.time()
 
-        # Use your existing function
+        # 🔥 NOW THREAD-SAFE!
         result = review_aggregator.aggregate_reviews_sentiment(
             reviews=request.reviews,
             return_detailed=request.return_detailed,
@@ -153,8 +153,8 @@ async def analyze_single_place_reviews(request: ReviewRequest):
         analysis_time = time.time() - start_time
         result['api_analysis_time'] = round(analysis_time, 3)
 
-        logger.info(
-            f"✅ Analysis completed in {analysis_time:.2f}s - Score: {result.get('final_sentiment_score', 'N/A')}")
+        logger.info(f"✅ Single place analysis completed in {analysis_time:.2f}s - "
+                    f"Score: {result.get('final_sentiment_score', 'N/A')}")
 
         return result
 
@@ -166,14 +166,12 @@ async def analyze_single_place_reviews(request: ReviewRequest):
 @app.post("/analyze/multiple-places", response_model=Dict[str, Any])
 async def analyze_multiple_places(request: MultiPlaceRequest):
     """
-    Analyze and rank multiple places based on their reviews
-    Uses concurrent processing and statistical ranking methods
+    🔒 THREAD-SAFE MULTIPLE PLACES ANALYSIS
     """
     try:
         if place_analyzer is None:
             raise HTTPException(status_code=503, detail="Place analyzer not loaded")
 
-        # Convert Pydantic models to dict format
         places_data = [
             {
                 'place_id': place.place_id,
@@ -182,9 +180,10 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
             for place in request.places_data
         ]
 
-        logger.info(f"🏢 Analyzing {len(places_data)} places with {request.ranking_method} ranking")
+        logger.info(f"🏢 Processing {len(places_data)} places with {request.ranking_method} ranking")
         start_time = time.time()
 
+        # 🔥 NOW COMPLETELY THREAD-SAFE!
         result = place_analyzer.analyze_place_reviews_concurrent(
             places_data=places_data,
             ranking_method=request.ranking_method,
@@ -205,9 +204,9 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
 
 @app.get("/ranking-methods", response_model=Dict[str, str])
 async def get_ranking_methods():
-    """Get available ranking methods and their descriptions"""
+    """Get available ranking methods"""
     return {
-        "wilson_score": "Wilson Score Interval - Robust for small samples (Recommended for tourism)",
+        "wilson_score": "Wilson Score Interval - Robust for small samples (Recommended)",
         "bayesian": "Bayesian Average - Adds virtual reviews to smooth estimates",
         "confidence_weighted": "Confidence Weighted - Penalizes uncertain estimates",
         "hybrid": "Hybrid - Combines all methods for balanced results"
@@ -216,7 +215,7 @@ async def get_ranking_methods():
 
 @app.get("/model-info", response_model=Dict[str, Any])
 async def get_model_info():
-    """Get information about the loaded model"""
+    """Get comprehensive model information"""
     if emotion_predictor is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
 
@@ -227,45 +226,37 @@ async def get_model_info():
                                                                                  'id2label') else 27,
         "max_sequence_length": 512,
         "model_type": "XLM-RoBERTa",
-        "concurrent_workers": place_analyzer.max_workers if place_analyzer else "N/A"
+        "concurrent_workers": place_analyzer.max_workers if place_analyzer else "N/A",
+        "thread_safety": "enabled_with_reentrant_locks",
+        "gpu_memory_optimization": "enabled",
+        "shared_model_instance": True
     }
 
 
-# Optional: Async endpoint for very large datasets
-@app.post("/analyze/multiple-places-async")
-async def analyze_multiple_places_async(request: MultiPlaceRequest, background_tasks: BackgroundTasks):
-    """
-    Async version for very large datasets
-    Returns immediately with a task ID (you'd need to implement task tracking)
-    """
-    # This is a simplified version - you'd need Redis or similar for real async processing
-    task_id = f"task_{int(time.time())}"
+# 🔍 NEW DEBUG ENDPOINT
+@app.get("/debug/thread-info")
+async def debug_thread_info():
+    """Debug endpoint to check thread safety"""
+    import threading
 
-    # In production, you'd use Celery, RQ, or similar
-    background_tasks.add_task(
-        analyze_multiple_places_background,
-        request,
-        task_id
-    )
-
-    return {"task_id": task_id, "status": "processing", "message": "Analysis started in background"}
-
-
-def analyze_multiple_places_background(request: MultiPlaceRequest, task_id: str):
-    """Background task for async processing"""
-    # Implementation would store results in database/cache
-    logger.info(f"🔄 Background task {task_id} started")
-    # ... analysis logic here ...
-    logger.info(f"✅ Background task {task_id} completed")
+    return {
+        "current_thread": threading.current_thread().ident,
+        "active_threads": threading.active_count(),
+        "model_lock_type": type(emotion_predictor._model_lock).__name__ if emotion_predictor else "N/A",
+        "aggregation_lock_type": type(review_aggregator._aggregation_lock).__name__ if review_aggregator else "N/A"
+    }
 
 
 if __name__ == "__main__":
     import uvicorn
 
+    logger.info("🚀 Starting Thread-Safe Review Analysis API")
+
     uvicorn.run(
         "app:app",
         host="0.0.0.0",
         port=8000,
-        reload=True,  # Remove in production
-        workers=1  # Important: Use 1 worker to keep model in memory
+        reload=False,  # 🔥 CRITICAL: Disable reload for model persistence
+        workers=1,  # 🔥 CRITICAL: Single worker to share model in memory
+        log_level="info"
     )
