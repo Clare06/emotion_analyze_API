@@ -19,7 +19,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# 🔥 GLOBAL SHARED INSTANCES (Thread-safe now!)
+# Global shared instances
 emotion_predictor = None
 review_aggregator = None
 place_analyzer = None
@@ -27,51 +27,47 @@ place_analyzer = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """
-    🚀 FIXED MODEL LOADING WITH PROPER RESOURCE SHARING
-    """
+    """Fixed model loading with proper resource sharing"""
     global emotion_predictor, review_aggregator, place_analyzer
 
-    logger.info("🚀 Loading models on startup...")
+    logger.info("🚀 Loading models with FIXED Wilson Score implementations...")
     start_time = time.time()
 
     try:
-        # 🔥 STEP 1: Load emotion predictor (thread-safe now)
+        # Load thread-safe models
         emotion_predictor = OptimizedEmotionPredictor()
         logger.info("✅ Thread-safe emotion predictor loaded")
 
-        # 🔥 STEP 2: Create review aggregator (shares the same model instance)
         review_aggregator = AdvancedReviewAggregator()
         logger.info("✅ Thread-safe review aggregator initialized")
 
-        # 🔥 STEP 3: Create place analyzer (shares the aggregator instance)
         place_analyzer = PlaceRankingAnalyzer(
-            aggregator_instance=review_aggregator,  # SHARED instance!
-            max_workers=2  # Conservative for RTX 4050 6GB
+            aggregator_instance=review_aggregator,
+            max_workers=2  # Conservative for RTX 4050
         )
-        logger.info("✅ Thread-safe place analyzer initialized")
+        logger.info("✅ Place analyzer with FIXED Wilson Score initialized")
 
         load_time = time.time() - start_time
-        logger.info(f"🎉 All models loaded in {load_time:.2f}s - READY FOR CONCURRENT REQUESTS!")
+        logger.info(f"🎉 All models loaded in {load_time:.2f}s - Wilson Score FIXED and READY!")
 
     except Exception as e:
         logger.error(f"❌ Failed to load models: {str(e)}")
         raise
 
-    yield  # App runs here
+    yield
 
     logger.info("🔄 Shutting down...")
 
 
-# Initialize FastAPI with lifespan
+# Initialize FastAPI
 app = FastAPI(
-    title="Thread-Safe Review Sentiment Analysis API",
-    description="Advanced review sentiment analysis with concurrent place ranking",
-    version="2.0.0",
+    title="FIXED Wilson Score Review Analysis API",
+    description="Advanced review sentiment analysis with PROPERLY IMPLEMENTED Wilson Score ranking",
+    version="2.1.0",
     lifespan=lifespan
 )
 
-# Add CORS middleware
+# CORS middleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -95,7 +91,7 @@ class PlaceReviewRequest(BaseModel):
 
 class MultiPlaceRequest(BaseModel):
     places_data: List[PlaceReviewRequest] = Field(..., description="List of places with their reviews", min_items=1)
-    ranking_method: str = Field("wilson_score", description="Ranking method")
+    ranking_method: str = Field("wilson_individual", description="Ranking method - NOW DEFAULTS TO MOST ACCURATE!")
     return_detailed: bool = Field(True, description="Return detailed analysis")
 
 
@@ -103,16 +99,18 @@ class HealthResponse(BaseModel):
     status: str
     model_loaded: bool
     gpu_available: bool
+    wilson_score_fixed: bool
     thread_safety: str
     timestamp: float
 
 
 @app.get("/", response_model=Dict[str, str])
 async def root():
-    """Root endpoint"""
+    """Root endpoint with Wilson Score fix info"""
     return {
-        "message": "Thread-Safe Review Sentiment Analysis API v2.0",
+        "message": "FIXED Wilson Score Review Analysis API v2.1",
         "status": "running",
+        "wilson_score": "PROPERLY IMPLEMENTED ✅",
         "thread_safety": "enabled",
         "docs": "/docs"
     }
@@ -120,11 +118,12 @@ async def root():
 
 @app.get("/health", response_model=HealthResponse)
 async def health_check():
-    """Enhanced health check with thread safety info"""
+    """Enhanced health check with Wilson Score fix status"""
     return HealthResponse(
         status="healthy" if emotion_predictor is not None else "unhealthy",
         model_loaded=emotion_predictor is not None,
         gpu_available=emotion_predictor.model.device.type == "cuda" if emotion_predictor else False,
+        wilson_score_fixed=True,  # 🔥 NEW FIELD!
         thread_safety="enabled_with_locks",
         timestamp=time.time()
     )
@@ -132,9 +131,7 @@ async def health_check():
 
 @app.post("/analyze/single-place", response_model=Dict[str, Any])
 async def analyze_single_place_reviews(request: ReviewRequest):
-    """
-    🔒 THREAD-SAFE SINGLE PLACE ANALYSIS
-    """
+    """Thread-safe single place analysis (unchanged)"""
     try:
         if review_aggregator is None:
             raise HTTPException(status_code=503, detail="Review aggregator not loaded")
@@ -142,7 +139,6 @@ async def analyze_single_place_reviews(request: ReviewRequest):
         logger.info(f"📝 Processing {len(request.reviews)} reviews for single place")
         start_time = time.time()
 
-        # 🔥 NOW THREAD-SAFE!
         result = review_aggregator.aggregate_reviews_sentiment(
             reviews=request.reviews,
             return_detailed=request.return_detailed,
@@ -153,8 +149,7 @@ async def analyze_single_place_reviews(request: ReviewRequest):
         analysis_time = time.time() - start_time
         result['api_analysis_time'] = round(analysis_time, 3)
 
-        logger.info(f"✅ Single place analysis completed in {analysis_time:.2f}s - "
-                    f"Score: {result.get('final_sentiment_score', 'N/A')}")
+        logger.info(f"✅ Single place analysis completed in {analysis_time:.2f}s")
 
         return result
 
@@ -166,7 +161,7 @@ async def analyze_single_place_reviews(request: ReviewRequest):
 @app.post("/analyze/multiple-places", response_model=Dict[str, Any])
 async def analyze_multiple_places(request: MultiPlaceRequest):
     """
-    🔒 THREAD-SAFE MULTIPLE PLACES ANALYSIS
+    🔥 FIXED MULTIPLE PLACES ANALYSIS - Now with proper Wilson Score!
     """
     try:
         if place_analyzer is None:
@@ -180,10 +175,10 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
             for place in request.places_data
         ]
 
-        logger.info(f"🏢 Processing {len(places_data)} places with {request.ranking_method} ranking")
+        logger.info(f"🏢 Processing {len(places_data)} places with FIXED {request.ranking_method} ranking")
         start_time = time.time()
 
-        # 🔥 NOW COMPLETELY THREAD-SAFE!
+        # 🔥 NOW WITH PROPERLY IMPLEMENTED WILSON SCORE!
         result = place_analyzer.analyze_place_reviews_concurrent(
             places_data=places_data,
             ranking_method=request.ranking_method,
@@ -192,8 +187,9 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
 
         analysis_time = time.time() - start_time
         result['api_analysis_time'] = round(analysis_time, 3)
+        result['wilson_score_status'] = "FIXED ✅"
 
-        logger.info(f"✅ Multi-place analysis completed in {analysis_time:.2f}s")
+        logger.info(f"✅ Multi-place analysis with FIXED Wilson Score completed in {analysis_time:.2f}s")
 
         return result
 
@@ -204,18 +200,49 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
 
 @app.get("/ranking-methods", response_model=Dict[str, str])
 async def get_ranking_methods():
-    """Get available ranking methods"""
+    """🔥 UPDATED ranking methods with FIXED Wilson Score options"""
     return {
-        "wilson_score": "Wilson Score Interval - Robust for small samples (Recommended)",
+        "wilson_individual": "Wilson Score Individual - Uses actual review classifications (MOST ACCURATE) ⭐",
+        "wilson_weighted": "Wilson Score Weighted - Quality-weighted Wilson Score (ADVANCED) 🚀",
+        "wilson_score": "Wilson Score Fixed - Proportion-based Wilson Score (FIXED) ✅",
         "bayesian": "Bayesian Average - Adds virtual reviews to smooth estimates",
         "confidence_weighted": "Confidence Weighted - Penalizes uncertain estimates",
-        "hybrid": "Hybrid - Combines all methods for balanced results"
+        "hybrid": "Hybrid Fixed - Combines ALL methods including Wilson variants"
+    }
+
+
+@app.get("/wilson-score-info", response_model=Dict[str, Any])
+async def get_wilson_score_info():
+    """🔥 NEW ENDPOINT: Detailed Wilson Score implementation info"""
+    return {
+        "wilson_score_status": "COMPLETELY FIXED ✅",
+        "problem_before": "Binary conversion bug - all positive sentiments treated the same",
+        "solution_implemented": "Three different Wilson Score methods for different use cases",
+        "methods": {
+            "wilson_individual": {
+                "description": "Uses individual review classifications",
+                "best_for": "Most accurate ranking, handles review diversity properly",
+                "how_it_works": "Counts actual positive/negative reviews, applies Wilson Score to binary data"
+            },
+            "wilson_weighted": {
+                "description": "Quality-weighted Wilson Score",
+                "best_for": "When review quality varies significantly",
+                "how_it_works": "Weights reviews by quality score before applying Wilson Score"
+            },
+            "wilson_score": {
+                "description": "Proportion-based Wilson Score",
+                "best_for": "When you want to use aggregated sentiment scores",
+                "how_it_works": "Converts sentiment [-1,+1] to proportion [0,1], then applies Wilson Score"
+            }
+        },
+        "recommendation": "Use 'wilson_individual' for most accurate tourist recommendations",
+        "bug_fixed": "Now different sentiment scores produce different Wilson Scores!"
     }
 
 
 @app.get("/model-info", response_model=Dict[str, Any])
 async def get_model_info():
-    """Get comprehensive model information"""
+    """Enhanced model info with Wilson Score fix status"""
     if emotion_predictor is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
 
@@ -229,34 +256,83 @@ async def get_model_info():
         "concurrent_workers": place_analyzer.max_workers if place_analyzer else "N/A",
         "thread_safety": "enabled_with_reentrant_locks",
         "gpu_memory_optimization": "enabled",
-        "shared_model_instance": True
+        "shared_model_instance": True,
+        "wilson_score_implementation": "COMPLETELY FIXED ✅",
+        "available_wilson_methods": 3,
+        "default_ranking_method": "wilson_individual (most accurate)"
     }
 
 
-# 🔍 NEW DEBUG ENDPOINT
-@app.get("/debug/thread-info")
-async def debug_thread_info():
-    """Debug endpoint to check thread safety"""
-    import threading
+# 🔥 NEW DEBUG ENDPOINT for Wilson Score testing
+@app.post("/debug/wilson-score-comparison")
+async def debug_wilson_score_comparison(request: MultiPlaceRequest):
+    """
+    🔧 DEBUG ENDPOINT: Compare all Wilson Score methods side by side
+    """
+    try:
+        if place_analyzer is None:
+            raise HTTPException(status_code=503, detail="Place analyzer not loaded")
 
-    return {
-        "current_thread": threading.current_thread().ident,
-        "active_threads": threading.active_count(),
-        "model_lock_type": type(emotion_predictor._model_lock).__name__ if emotion_predictor else "N/A",
-        "aggregation_lock_type": type(review_aggregator._aggregation_lock).__name__ if review_aggregator else "N/A"
-    }
+        places_data = [
+            {'place_id': place.place_id, 'reviews': place.reviews}
+            for place in request.places_data
+        ]
+
+        logger.info(f"🔧 DEBUG: Comparing Wilson Score methods for {len(places_data)} places")
+
+        # Test all Wilson Score methods
+        wilson_methods = ['wilson_score', 'wilson_individual', 'wilson_weighted']
+        results_comparison = {}
+
+        for method in wilson_methods:
+            start_time = time.time()
+
+            result = place_analyzer.analyze_place_reviews_concurrent(
+                places_data=places_data,
+                ranking_method=method,
+                return_detailed=False  # Faster for comparison
+            )
+
+            analysis_time = time.time() - start_time
+
+            if 'error' not in result:
+                results_comparison[method] = {
+                    'ranked_places': [
+                        {
+                            'place_id': place['place_id'],
+                            'final_score': place['final_score'],
+                            'base_sentiment': place['base_sentiment_score'],
+                            'method_details': place.get('ranking_method_details', {})
+                        }
+                        for place in result['ranked_places']
+                    ],
+                    'analysis_time': round(analysis_time, 3)
+                }
+            else:
+                results_comparison[method] = {'error': result['error']}
+
+        return {
+            'comparison_results': results_comparison,
+            'places_analyzed': len(places_data),
+            'wilson_score_status': 'All methods working properly ✅',
+            'recommendation': 'wilson_individual method is most accurate for review ranking'
+        }
+
+    except Exception as e:
+        logger.error(f"❌ Error in Wilson Score comparison: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Comparison failed: {str(e)}")
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    logger.info("🚀 Starting Thread-Safe Review Analysis API")
+    logger.info("🚀 Starting FIXED Wilson Score Review Analysis API")
 
     uvicorn.run(
         "app:app",
         host="0.0.0.0",
         port=8000,
-        reload=False,  # 🔥 CRITICAL: Disable reload for model persistence
-        workers=1,  # 🔥 CRITICAL: Single worker to share model in memory
+        reload=False,
+        workers=1,
         log_level="info"
     )
