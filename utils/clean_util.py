@@ -3,7 +3,7 @@ import unicodedata
 from typing import List, Dict, Any, Tuple
 from deep_translator import GoogleTranslator
 import logging
-
+from collections import Counter
 logger = logging.getLogger(__name__)
 
 

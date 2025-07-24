@@ -1,11 +1,14 @@
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import logging
 import time
 import asyncio
 from contextlib import asynccontextmanager
+
+# Import preprocessing utilities
+from utils.clean_util import ReviewProcessor, clean_and_translate_all, clean_and_preserve_local
 
 # Import your FIXED classes
 from predict_emo import OptimizedEmotionPredictor
@@ -61,9 +64,9 @@ async def lifespan(app: FastAPI):
 
 # Initialize FastAPI
 app = FastAPI(
-    title="FIXED Wilson Score Review Analysis API",
-    description="Advanced review sentiment analysis with PROPERLY IMPLEMENTED Wilson Score ranking",
-    version="2.1.0",
+    title="FIXED Wilson Score Review Analysis API with Preprocessing",
+    description="Advanced review sentiment analysis with PROPERLY IMPLEMENTED Wilson Score ranking and text preprocessing",
+    version="2.2.0",
     lifespan=lifespan
 )
 
@@ -77,11 +80,19 @@ app.add_middleware(
 )
 
 
-# Pydantic models (unchanged)
+# 🚀 PYDANTIC MODELS (CLEANED UP - NO DUPLICATES)
+class ReviewProcessingConfig(BaseModel):
+    enable_cleaning: bool = Field(True, description="Enable text cleaning (remove emojis, etc.)")
+    enable_translation: bool = Field(True, description="Enable translation")
+    translation_strategy: str = Field("translate_all", description="'translate_all' or 'preserve_local'")
+    preserve_languages: List[str] = Field(["ta", "si"], description="Languages to preserve when using preserve_local")
+
+
 class ReviewRequest(BaseModel):
     reviews: List[str] = Field(..., description="List of review texts", min_items=1)
     return_detailed: bool = Field(True, description="Return detailed analysis")
     outlier_detection: bool = Field(True, description="Apply outlier detection")
+    processing_config: Optional[ReviewProcessingConfig] = Field(None, description="Review processing configuration")
 
 
 class PlaceReviewRequest(BaseModel):
@@ -93,6 +104,7 @@ class MultiPlaceRequest(BaseModel):
     places_data: List[PlaceReviewRequest] = Field(..., description="List of places with their reviews", min_items=1)
     ranking_method: str = Field("wilson_individual", description="Ranking method - NOW DEFAULTS TO MOST ACCURATE!")
     return_detailed: bool = Field(True, description="Return detailed analysis")
+    processing_config: Optional[ReviewProcessingConfig] = Field(None, description="Review processing configuration")
 
 
 class HealthResponse(BaseModel):
@@ -104,14 +116,59 @@ class HealthResponse(BaseModel):
     timestamp: float
 
 
+# 🛠️ HELPER FUNCTION FOR PREPROCESSING
+def process_reviews_if_needed(reviews: List[str], config: Optional[ReviewProcessingConfig]) -> Tuple[
+    List[str], List[Dict]]:
+    """
+    🔄 PROCESS REVIEWS BASED ON CONFIGURATION
+
+    Returns: (processed_reviews, processing_info)
+    """
+    if config is None:
+        # No processing config provided, return original reviews
+        return reviews, []
+
+    try:
+        logger.info(f"🔄 Applying preprocessing with config: {config.dict()}")
+
+        processor = ReviewProcessor(
+            translate_strategy=config.translation_strategy,
+            preserve_languages=config.preserve_languages,
+            enable_translation=config.enable_translation
+        )
+
+        if config.enable_cleaning or config.enable_translation:
+            processed_reviews, processing_info = processor.process_reviews_batch(reviews)
+
+            # Log preprocessing summary
+            translations = sum(1 for info in processing_info if info.get('translation_applied', False))
+            cleanings = sum(1 for info in processing_info if info.get('cleaning_applied', False))
+
+            logger.info(
+                f"✅ Preprocessing complete: {cleanings}/{len(reviews)} cleaned, {translations}/{len(reviews)} translated")
+
+            return processed_reviews, processing_info
+        else:
+            # Config provided but both cleaning and translation disabled
+            return reviews, [{"processing_status": "disabled"} for _ in reviews]
+
+    except Exception as e:
+        logger.error(f"❌ Preprocessing failed: {str(e)}")
+        # Return original reviews if preprocessing fails
+        return reviews, [{"processing_status": "error", "error": str(e)} for _ in reviews]
+
+
+# 🚀 API ENDPOINTS
+
 @app.get("/", response_model=Dict[str, str])
 async def root():
     """Root endpoint with Wilson Score fix info"""
     return {
-        "message": "FIXED Wilson Score Review Analysis API v2.1",
+        "message": "FIXED Wilson Score Review Analysis API v2.2 with Preprocessing",
         "status": "running",
         "wilson_score": "PROPERLY IMPLEMENTED ✅",
         "thread_safety": "enabled",
+        "preprocessing": "enabled ✅",
         "docs": "/docs"
     }
 
@@ -123,24 +180,63 @@ async def health_check():
         status="healthy" if emotion_predictor is not None else "unhealthy",
         model_loaded=emotion_predictor is not None,
         gpu_available=emotion_predictor.model.device.type == "cuda" if emotion_predictor else False,
-        wilson_score_fixed=True,  # 🔥 NEW FIELD!
+        wilson_score_fixed=True,
         thread_safety="enabled_with_locks",
         timestamp=time.time()
     )
 
 
+@app.post("/utils/process-reviews", response_model=Dict[str, Any])
+async def process_reviews_utility(
+        reviews: List[str],
+        config: ReviewProcessingConfig = ReviewProcessingConfig()
+):
+    """
+    🛠️ UTILITY ENDPOINT: Process reviews with cleaning and translation
+    """
+    try:
+        logger.info(f"🔧 Processing {len(reviews)} reviews with config: {config.dict()}")
+
+        processed_reviews, processing_info = process_reviews_if_needed(reviews, config)
+
+        return {
+            "original_reviews": reviews,
+            "processed_reviews": processed_reviews,
+            "processing_info": processing_info,
+            "config_used": config.dict(),
+            "summary": {
+                "total_reviews": len(reviews),
+                "translations_applied": sum(1 for info in processing_info if info.get('translation_applied', False)),
+                "cleanings_applied": sum(1 for info in processing_info if info.get('cleaning_applied', False))
+            }
+        }
+
+    except Exception as e:
+        logger.error(f"❌ Error in review processing: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Processing failed: {str(e)}")
+
+
 @app.post("/analyze/single-place", response_model=Dict[str, Any])
 async def analyze_single_place_reviews(request: ReviewRequest):
-    """Thread-safe single place analysis (unchanged)"""
+    """
+    🔥 SINGLE PLACE ANALYSIS with PREPROCESSING
+    """
     try:
         if review_aggregator is None:
             raise HTTPException(status_code=503, detail="Review aggregator not loaded")
 
-        logger.info(f"📝 Processing {len(request.reviews)} reviews for single place")
+        # 🚀 APPLY PREPROCESSING
+        processed_reviews, processing_info = process_reviews_if_needed(request.reviews, request.processing_config)
+
+        logger.info(f"📝 Processing {len(processed_reviews)} reviews for single place")
+        if processing_info and any(
+                info.get('cleaning_applied') or info.get('translation_applied') for info in processing_info):
+            logger.info(f"🔄 Preprocessing applied to reviews")
+
         start_time = time.time()
 
         result = review_aggregator.aggregate_reviews_sentiment(
-            reviews=request.reviews,
+            reviews=processed_reviews,  # 🔥 Using processed reviews!
             return_detailed=request.return_detailed,
             outlier_detection=request.outlier_detection,
             min_confidence=0.0
@@ -148,6 +244,20 @@ async def analyze_single_place_reviews(request: ReviewRequest):
 
         analysis_time = time.time() - start_time
         result['api_analysis_time'] = round(analysis_time, 3)
+
+        # Add preprocessing info if available
+        if processing_info:
+            result['preprocessing_applied'] = {
+                'config_used': request.processing_config.dict() if request.processing_config else None,
+                'processing_summary': {
+                    'total_reviews': len(request.reviews),
+                    'translations_applied': sum(
+                        1 for info in processing_info if info.get('translation_applied', False)),
+                    'cleanings_applied': sum(1 for info in processing_info if info.get('cleaning_applied', False)),
+                    'languages_detected': list(
+                        set(info.get('language_detected', 'unknown') for info in processing_info))
+                }
+            }
 
         logger.info(f"✅ Single place analysis completed in {analysis_time:.2f}s")
 
@@ -161,26 +271,48 @@ async def analyze_single_place_reviews(request: ReviewRequest):
 @app.post("/analyze/multiple-places", response_model=Dict[str, Any])
 async def analyze_multiple_places(request: MultiPlaceRequest):
     """
-    🔥 FIXED MULTIPLE PLACES ANALYSIS - Now with proper Wilson Score!
+    🔥 FIXED MULTIPLE PLACES ANALYSIS - Now with PREPROCESSING and proper Wilson Score!
     """
     try:
         if place_analyzer is None:
             raise HTTPException(status_code=503, detail="Place analyzer not loaded")
 
-        places_data = [
-            {
+        # 🚀 APPLY PREPROCESSING TO ALL PLACES
+        places_data = []
+        total_processing_info = []
+
+        logger.info(f"🔄 Starting preprocessing for {len(request.places_data)} places...")
+
+        for place in request.places_data:
+            # Apply preprocessing to each place's reviews
+            processed_reviews, processing_info = process_reviews_if_needed(place.reviews, request.processing_config)
+
+            places_data.append({
                 'place_id': place.place_id,
-                'reviews': place.reviews
-            }
-            for place in request.places_data
-        ]
+                'reviews': processed_reviews  # 🔥 Using processed reviews!
+            })
+
+            # Collect processing info
+            total_processing_info.extend(processing_info)
+
+            logger.debug(f"   ✅ Processed {len(processed_reviews)} reviews for {place.place_id}")
+
+        # Log preprocessing summary
+        if total_processing_info:
+            translations = sum(1 for info in total_processing_info if info.get('translation_applied', False))
+            cleanings = sum(1 for info in total_processing_info if info.get('cleaning_applied', False))
+            languages = list(set(info.get('language_detected', 'unknown') for info in total_processing_info))
+
+            logger.info(
+                f"🌐 Preprocessing summary: {cleanings}/{len(total_processing_info)} cleaned, {translations}/{len(total_processing_info)} translated")
+            logger.info(f"🗣️ Languages detected: {languages}")
 
         logger.info(f"🏢 Processing {len(places_data)} places with FIXED {request.ranking_method} ranking")
         start_time = time.time()
 
-        # 🔥 NOW WITH PROPERLY IMPLEMENTED WILSON SCORE!
+        # 🔥 NOW WITH PROPERLY IMPLEMENTED WILSON SCORE AND PREPROCESSED DATA!
         result = place_analyzer.analyze_place_reviews_concurrent(
-            places_data=places_data,
+            places_data=places_data,  # 🔥 Using preprocessed data!
             ranking_method=request.ranking_method,
             return_detailed=request.return_detailed
         )
@@ -188,6 +320,22 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
         analysis_time = time.time() - start_time
         result['api_analysis_time'] = round(analysis_time, 3)
         result['wilson_score_status'] = "FIXED ✅"
+
+        # Add preprocessing info if available
+        if total_processing_info:
+            result['preprocessing_applied'] = {
+                'config_used': request.processing_config.dict() if request.processing_config else None,
+                'processing_summary': {
+                    'total_reviews_processed': len(total_processing_info),
+                    'translations_applied': sum(
+                        1 for info in total_processing_info if info.get('translation_applied', False)),
+                    'cleanings_applied': sum(
+                        1 for info in total_processing_info if info.get('cleaning_applied', False)),
+                    'languages_detected': list(
+                        set(info.get('language_detected', 'unknown') for info in total_processing_info)),
+                    'places_processed': len(request.places_data)
+                }
+            }
 
         logger.info(f"✅ Multi-place analysis with FIXED Wilson Score completed in {analysis_time:.2f}s")
 
@@ -211,9 +359,44 @@ async def get_ranking_methods():
     }
 
 
+@app.get("/preprocessing-info", response_model=Dict[str, Any])
+async def get_preprocessing_info():
+    """
+    🔄 NEW ENDPOINT: Information about preprocessing capabilities
+    """
+    return {
+        "preprocessing_available": True,
+        "features": {
+            "text_cleaning": {
+                "description": "Remove emojis, excessive whitespace, unwanted characters",
+                "preserves": "Case sensitivity, essential punctuation, Tamil/Sinhala characters"
+            },
+            "translation": {
+                "description": "Multi-language translation support",
+                "strategies": {
+                    "translate_all": "Translate everything to English",
+                    "preserve_local": "Preserve Tamil/Sinhala, translate others"
+                },
+                "supported_languages": "Auto-detection with fallback"
+            },
+            "language_detection": {
+                "description": "Automatic language detection",
+                "supported": ["Tamil (ta)", "Sinhala (si)", "English (en)", "Others (auto)"]
+            }
+        },
+        "default_config": {
+            "enable_cleaning": True,
+            "enable_translation": True,
+            "translation_strategy": "translate_all",
+            "preserve_languages": ["ta", "si"]
+        },
+        "usage": "Add 'processing_config' to your API requests"
+    }
+
+
 @app.get("/wilson-score-info", response_model=Dict[str, Any])
 async def get_wilson_score_info():
-    """🔥 NEW ENDPOINT: Detailed Wilson Score implementation info"""
+    """🔥 Wilson Score implementation info"""
     return {
         "wilson_score_status": "COMPLETELY FIXED ✅",
         "problem_before": "Binary conversion bug - all positive sentiments treated the same",
@@ -259,24 +442,28 @@ async def get_model_info():
         "shared_model_instance": True,
         "wilson_score_implementation": "COMPLETELY FIXED ✅",
         "available_wilson_methods": 3,
-        "default_ranking_method": "wilson_individual (most accurate)"
+        "default_ranking_method": "wilson_individual (most accurate)",
+        "preprocessing_enabled": True
     }
 
 
-# 🔥 NEW DEBUG ENDPOINT for Wilson Score testing
 @app.post("/debug/wilson-score-comparison")
 async def debug_wilson_score_comparison(request: MultiPlaceRequest):
     """
-    🔧 DEBUG ENDPOINT: Compare all Wilson Score methods side by side
+    🔧 DEBUG ENDPOINT: Compare all Wilson Score methods side by side (with preprocessing)
     """
     try:
         if place_analyzer is None:
             raise HTTPException(status_code=503, detail="Place analyzer not loaded")
 
-        places_data = [
-            {'place_id': place.place_id, 'reviews': place.reviews}
-            for place in request.places_data
-        ]
+        # 🚀 APPLY PREPROCESSING FOR DEBUG TOO
+        places_data = []
+        for place in request.places_data:
+            processed_reviews, _ = process_reviews_if_needed(place.reviews, request.processing_config)
+            places_data.append({
+                'place_id': place.place_id,
+                'reviews': processed_reviews
+            })
 
         logger.info(f"🔧 DEBUG: Comparing Wilson Score methods for {len(places_data)} places")
 
@@ -315,6 +502,7 @@ async def debug_wilson_score_comparison(request: MultiPlaceRequest):
             'comparison_results': results_comparison,
             'places_analyzed': len(places_data),
             'wilson_score_status': 'All methods working properly ✅',
+            'preprocessing_applied': request.processing_config is not None,
             'recommendation': 'wilson_individual method is most accurate for review ranking'
         }
 
@@ -326,7 +514,7 @@ async def debug_wilson_score_comparison(request: MultiPlaceRequest):
 if __name__ == "__main__":
     import uvicorn
 
-    logger.info("🚀 Starting FIXED Wilson Score Review Analysis API")
+    logger.info("🚀 Starting FIXED Wilson Score Review Analysis API with Preprocessing")
 
     uvicorn.run(
         "app:app",
