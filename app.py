@@ -123,7 +123,7 @@ class HealthResponse(BaseModel):
 
 # 🆕 NEW SARCASM FEATURE EXTRACTOR CLASS
 class SarcasmFeatureExtractor:
-    def __init__(self, csv_path: str = "merged_sarcasm_data/balanced_all_data.csv"):
+    def __init__(self, csv_path: str = "balanced_50_50_all_data.csv"):
         self.csv_path = csv_path
         self.emotion_labels = [
             'admiration', 'amusement', 'anger', 'annoyance', 'approval',

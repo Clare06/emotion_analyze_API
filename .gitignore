@@ -4,3 +4,4 @@ srilanka_emotion_model_20250722_194749/
 .idea/
 __pycache__/
 test_main.http
+**.csv
