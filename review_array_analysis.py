@@ -14,7 +14,7 @@ import re
 import warnings
 import logging
 
-from predict_emo import OptimizedEmotionPredictor
+from predict_emo import OptimizedEmotionPredictor, OPTIMAL_THRESHOLDS, emotion_labels
 
 warnings.filterwarnings('ignore')
 logger = logging.getLogger(__name__)
@@ -26,7 +26,7 @@ class AdvancedReviewAggregator(OptimizedEmotionPredictor):
     def __init__(self, model_path=None):
         super().__init__(model_path)
 
-        # 🔒 Additional lock for aggregation operations
+        #  Additional lock for aggregation operations
         self._aggregation_lock = threading.RLock()
 
         # Emotion intensity weights (your original weights preserved)
@@ -223,7 +223,7 @@ class AdvancedReviewAggregator(OptimizedEmotionPredictor):
                                     min_confidence=0.0,
                                     translation=False):
         """
-        🚀 MAIN THREAD-SAFE AGGREGATION FUNCTION
+         MAIN THREAD-SAFE AGGREGATION FUNCTION
 
         This function is now completely thread-safe and includes detailed logging.
         """
@@ -232,7 +232,7 @@ class AdvancedReviewAggregator(OptimizedEmotionPredictor):
         if not reviews or len(reviews) == 0:
             return {'error': 'No reviews provided'}
 
-        logger.info(f"🧵 Thread {thread_id} - Processing {len(reviews)} reviews")
+        logger.info(f"- Thread {thread_id} - Processing {len(reviews)} reviews")
 
         individual_results = []
         all_sentiment_scores = []
@@ -240,76 +240,90 @@ class AdvancedReviewAggregator(OptimizedEmotionPredictor):
         all_emotions_aggregated = Counter()
         processing_stats = {'paragraph_mode': 0, 'single_text_mode': 0, 'errors': 0}
 
-        # Process each review individually (now thread-safe)
-        for i, review in enumerate(reviews):
-            logger.debug(f"🧵 Thread {thread_id} - Processing review {i + 1}/{len(reviews)}")
+        # UPDATED: Batch processing for efficiency
+        batch_size = self.default_batch_size  # Use configurable batch size from init
+        for batch_start in range(0, len(reviews), batch_size):
+            batch_reviews = reviews[batch_start:batch_start + batch_size]
+            # Batch predict (new call to batch method)
+            batch_probs = self.predict_batch_emotion_thread_safe(batch_reviews)
 
-            try:
-                # Thread-safe analysis
-                result = self.analyze_text_detailed(review, use_paragraph_mode=None)
+            for j, (review, probs) in enumerate(zip(batch_reviews, batch_probs)):
+                i = batch_start + j  # Global index
+                logger.debug(f"- Thread {thread_id} - Processing review {i + 1}/{len(reviews)}")
 
-                if 'error' in result:
-                    processing_stats['errors'] += 1
-                    continue
+                try:
+                    # Note: For batch, we use probs directly (from batch prediction)
+                    # Extract emotions safely (adapted from predict_single_text logic)
+                    predicted_emotions = []
+                    emotion_scores = {}
+                    for k, emotion in enumerate(emotion_labels):
+                        prob = probs[k]
+                        threshold = OPTIMAL_THRESHOLDS[emotion]
+                        emotion_scores[emotion] = {
+                            'probability': float(prob),
+                            'threshold': threshold,
+                            'predicted': bool(prob > threshold and prob >= min_confidence)
+                        }
+                        if prob > threshold and prob >= min_confidence:
+                            predicted_emotions.append(emotion)
 
-                # Track processing method
-                if result.get('processing_method') == 'paragraph_weighted':
-                    processing_stats['paragraph_mode'] += 1
-                else:
+                    result = {
+                        'predicted_emotions': predicted_emotions,
+                        'emotion_count': len(predicted_emotions),
+                        'detailed_scores': emotion_scores,
+                        'processing_method': 'single_text'  # Default for batch; override if needed
+                    }
+
+                    # Track processing method (simplified for batch)
                     processing_stats['single_text_mode'] += 1
 
-                # Extract emotions safely
-                if 'filtered_emotions' in result:
-                    emotions = result['filtered_emotions']
-                    emotion_confidence = {e: prob for e, prob in emotions.items()}
-                else:
-                    emotions = {e: scores['probability']
-                                for e, scores in result.get('detailed_scores', {}).items()
-                                if scores.get('predicted', False)}
-                    emotion_confidence = {e: scores['probability']
-                                          for e, scores in result.get('detailed_scores', {}).items()}
+                    emotions = {emotion: scores['probability']
+                                for emotion, scores in emotion_scores.items()
+                                if scores['predicted']}
+                    emotion_confidence = {emotion: scores['probability']
+                                          for emotion, scores in emotion_scores.items()}
 
-                # Thread-safe quality calculation
-                quality_info = self.calculate_review_quality_weight_improved(
-                    review,
-                    result['emotion_count'],
-                    result.get('processing_method', 'single_text')
-                )
+                    # Thread-safe quality calculation
+                    quality_info = self.calculate_review_quality_weight_improved(
+                        review,
+                        result['emotion_count'],
+                        result.get('processing_method', 'single_text')
+                    )
 
-                # Thread-safe sentiment calculation
-                sentiment_analysis = self.calculate_weighted_sentiment_score(emotions, emotion_confidence)
+                    # Thread-safe sentiment calculation
+                    sentiment_analysis = self.calculate_weighted_sentiment_score(emotions, emotion_confidence)
 
-                individual_result = {
-                    'review_index': i,
-                    'review_text': review,
-                    'review_preview': review[:100] + '...' if len(review) > 100 else review,
-                    'processing_method': result.get('processing_method', 'single_text'),
-                    'emotions_detected': result['predicted_emotions'],
-                    'emotion_count': result['emotion_count'],
-                    'quality_weight_info': quality_info,
-                    'sentiment_analysis': sentiment_analysis,
-                    'original_sentiment': result.get('sentiment_analysis', {}),
-                    'thread_id': thread_id  # For debugging
-                }
+                    individual_result = {
+                        'review_index': i,
+                        'review_text': review,
+                        'review_preview': review[:100] + '...' if len(review) > 100 else review,
+                        'processing_method': result.get('processing_method', 'single_text'),
+                        'emotions_detected': result['predicted_emotions'],
+                        'emotion_count': result['emotion_count'],
+                        'quality_weight_info': quality_info,
+                        'sentiment_analysis': sentiment_analysis,
+                        'original_sentiment': result.get('sentiment_analysis', {}),
+                        'thread_id': thread_id  # For debugging
+                    }
 
-                individual_results.append(individual_result)
-                all_sentiment_scores.append(sentiment_analysis['weighted_sentiment_score'])
-                all_quality_weights.append(quality_info['weight'])
+                    individual_results.append(individual_result)
+                    all_sentiment_scores.append(sentiment_analysis['weighted_sentiment_score'])
+                    all_quality_weights.append(quality_info['weight'])
 
-                # Aggregate emotions (thread-safe)
-                with self._aggregation_lock:
-                    for emotion in result['predicted_emotions']:
-                        all_emotions_aggregated[emotion] += quality_info['weight']
+                    # Aggregate emotions (thread-safe)
+                    with self._aggregation_lock:
+                        for emotion in result['predicted_emotions']:
+                            all_emotions_aggregated[emotion] += quality_info['weight']
 
-            except Exception as e:
-                logger.error(f"❌ Thread {thread_id} - Error processing review {i + 1}: {str(e)}")
-                processing_stats['errors'] += 1
-                continue
+                except Exception as e:
+                    logger.error(f" Thread {thread_id} - Error processing review {i + 1}: {str(e)}")
+                    processing_stats['errors'] += 1
+                    continue
 
         if len(individual_results) == 0:
             return {'error': 'No reviews could be processed successfully'}
 
-        logger.info(f"✅ Thread {thread_id} - Successfully processed {len(individual_results)} reviews")
+        logger.info(f" Thread {thread_id} - Successfully processed {len(individual_results)} reviews")
 
         # Thread-safe outlier detection
         outlier_info = {}
@@ -320,7 +334,7 @@ class AdvancedReviewAggregator(OptimizedEmotionPredictor):
             outlier_info = self.improved_outlier_detection(individual_results, method='confidence_based')
 
             if outlier_info['outliers_detected'] > 0:
-                logger.info(f"🚨 Thread {thread_id} - Detected {outlier_info['outliers_detected']} outliers")
+                logger.info(f" Thread {thread_id} - Detected {outlier_info['outliers_detected']} outliers")
 
                 for outlier_idx in outlier_info['outlier_indices']:
                     if outlier_idx < len(final_quality_weights):
@@ -393,7 +407,7 @@ class AdvancedReviewAggregator(OptimizedEmotionPredictor):
             'thread_id': thread_id  # For debugging
         }
 
-        logger.info(f"🎉 Thread {thread_id} - Final sentiment: {final_aggregated_sentiment:.4f} ({sentiment_category})")
+        logger.info(f" Thread {thread_id} - Final sentiment: {final_aggregated_sentiment:.4f} ({sentiment_category})")
 
         return aggregated_result
 

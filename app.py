@@ -11,6 +11,8 @@ import numpy as np
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import torch
+import os  # Added for env loading
+from dotenv import load_dotenv  # Added for env loading
 
 # Import preprocessing utilities
 from utils.clean_util import ReviewProcessor, clean_and_translate_all, clean_and_preserve_local
@@ -19,6 +21,9 @@ from utils.clean_util import ReviewProcessor, clean_and_translate_all, clean_and
 from predict_emo import OptimizedEmotionPredictor
 from review_array_analysis import AdvancedReviewAggregator
 from place_ranking_analyzer import PlaceRankingAnalyzer
+
+# Load environment variables (Added for configurable batching/VRAM)
+load_dotenv()
 
 # Configure comprehensive logging
 logging.basicConfig(
@@ -38,33 +43,45 @@ async def lifespan(app: FastAPI):
     """Fixed model loading with proper resource sharing"""
     global emotion_predictor, review_aggregator, place_analyzer
 
-    logger.info("🚀 Loading models with FIXED Wilson Score implementations...")
+    logger.info("- Loading models with FIXED Wilson Score implementations...")
     start_time = time.time()
 
+    # - Load configurable settings from .env (Added for performance tuning)
+    # Note: These enable manual control over batching, workers, and VRAM without code changes.
+    # Thread-Safety Note: Configs are read once here; instances use locks for safe multi-thread access.
+    batch_size = int(os.getenv("BATCH_SIZE", 8))  # Default 8; increase to 16 for more VRAM usage/speed
+    max_workers = int(os.getenv("MAX_WORKERS", 4))  # Default 4; up to 6-8 for your 6GB GPU
+    vram_fraction = float(os.getenv("VRAM_FRACTION", 0.85))  # Default 85% (~5.1GB of 6GB)
+
+    # Set VRAM limit (Added - like your sarcasm code; caps usage to avoid OOM)
+    if torch.cuda.is_available():
+        torch.cuda.set_per_process_memory_fraction(vram_fraction)
+        logger.info(f"- VRAM fraction set to {vram_fraction} (~{6 * vram_fraction:.1f}GB max)")
+
     try:
-        # Load thread-safe models
-        emotion_predictor = OptimizedEmotionPredictor()
-        logger.info("✅ Thread-safe emotion predictor loaded")
+        # Load thread-safe models with configs (Passed batch_size here)
+        emotion_predictor = OptimizedEmotionPredictor(default_batch_size=batch_size)
+        logger.info("- Thread-safe emotion predictor loaded")
 
         review_aggregator = AdvancedReviewAggregator()
-        logger.info("✅ Thread-safe review aggregator initialized")
+        logger.info("- Thread-safe review aggregator initialized")
 
         place_analyzer = PlaceRankingAnalyzer(
             aggregator_instance=review_aggregator,
-            max_workers=2  # Conservative for RTX 4050
+            max_workers=max_workers  # Passed configurable workers
         )
-        logger.info("✅ Place analyzer with FIXED Wilson Score initialized")
+        logger.info("- Place analyzer with FIXED Wilson Score initialized")
 
         load_time = time.time() - start_time
-        logger.info(f"🎉 All models loaded in {load_time:.2f}s - Wilson Score FIXED and READY!")
+        logger.info(f"-All models loaded in {load_time:.2f}s - Wilson Score FIXED and READY!")
 
     except Exception as e:
-        logger.error(f"❌ Failed to load models: {str(e)}")
+        logger.error(f"- Failed to load models: {str(e)}")
         raise
 
     yield
 
-    logger.info("🔄 Shutting down...")
+    logger.info("- Shutting down...")
 
 
 # Initialize FastAPI
@@ -85,7 +102,7 @@ app.add_middleware(
 )
 
 
-# 🚀 EXISTING PYDANTIC MODELS (UNTOUCHED)
+# - EXISTING PYDANTIC MODELS (UNTOUCHED)
 class ReviewProcessingConfig(BaseModel):
     enable_cleaning: bool = Field(True, description="Enable text cleaning (remove emojis, etc.)")
     enable_translation: bool = Field(True, description="Enable translation")
@@ -123,7 +140,7 @@ class HealthResponse(BaseModel):
 
 # 🆕 NEW SARCASM FEATURE EXTRACTOR CLASS
 class SarcasmFeatureExtractor:
-    def __init__(self, csv_path: str = "balanced_50_50_all_data.csv"):
+    def __init__(self, csv_path: str = "mapped_dataset.csv"):
         self.csv_path = csv_path
         self.emotion_labels = [
             'admiration', 'amusement', 'anger', 'annoyance', 'approval',
@@ -272,12 +289,12 @@ class SarcasmFeatureExtractor:
 # 🛠️ EXISTING HELPER FUNCTION (UNTOUCHED)
 def process_reviews_if_needed(reviews: List[str], config: Optional[ReviewProcessingConfig]) -> Tuple[
     List[str], List[Dict]]:
-    """🔄 PROCESS REVIEWS BASED ON CONFIGURATION - Returns: (processed_reviews, processing_info)"""
+    """- PROCESS REVIEWS BASED ON CONFIGURATION - Returns: (processed_reviews, processing_info)"""
     if config is None:
         return reviews, []
 
     try:
-        logger.info(f"🔄 Applying preprocessing with config: {config.dict()}")
+        logger.info(f"- Applying preprocessing with config: {config.dict()}")
 
         processor = ReviewProcessor(
             translate_strategy=config.translation_strategy,
@@ -292,18 +309,18 @@ def process_reviews_if_needed(reviews: List[str], config: Optional[ReviewProcess
             cleanings = sum(1 for info in processing_info if info.get('cleaning_applied', False))
 
             logger.info(
-                f"✅ Preprocessing complete: {cleanings}/{len(reviews)} cleaned, {translations}/{len(reviews)} translated")
+                f"- Preprocessing complete: {cleanings}/{len(reviews)} cleaned, {translations}/{len(reviews)} translated")
 
             return processed_reviews, processing_info
         else:
             return reviews, [{"processing_status": "disabled"} for _ in reviews]
 
     except Exception as e:
-        logger.error(f"❌ Preprocessing failed: {str(e)}")
+        logger.error(f"- Preprocessing failed: {str(e)}")
         return reviews, [{"processing_status": "error", "error": str(e)} for _ in reviews]
 
 
-# 🚀 ALL EXISTING API ENDPOINTS (COMPLETELY UNTOUCHED)
+# - ALL EXISTING API ENDPOINTS (COMPLETELY UNTOUCHED)
 
 @app.get("/", response_model=Dict[str, str])
 async def root():
@@ -311,10 +328,10 @@ async def root():
     return {
         "message": "FIXED Wilson Score Review Analysis API v2.3 with Preprocessing + Sarcasm Detection",
         "status": "running",
-        "wilson_score": "PROPERLY IMPLEMENTED ✅",
+        "wilson_score": "PROPERLY IMPLEMENTED -",
         "thread_safety": "enabled",
-        "preprocessing": "enabled ✅",
-        "sarcasm_detection": "enabled ✅",
+        "preprocessing": "enabled -",
+        "sarcasm_detection": "enabled -",
         "docs": "/docs"
     }
 
@@ -339,7 +356,7 @@ async def process_reviews_utility(
 ):
     """🛠️ UTILITY ENDPOINT: Process reviews with cleaning and translation"""
     try:
-        logger.info(f"🔧 Processing {len(reviews)} reviews with config: {config.dict()}")
+        logger.info(f"- Processing {len(reviews)} reviews with config: {config.dict()}")
 
         processed_reviews, processing_info = process_reviews_if_needed(reviews, config)
 
@@ -356,13 +373,13 @@ async def process_reviews_utility(
         }
 
     except Exception as e:
-        logger.error(f"❌ Error in review processing: {str(e)}")
+        logger.error(f"- Error in review processing: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Processing failed: {str(e)}")
 
 
 @app.post("/analyze/single-place", response_model=Dict[str, Any])
 async def analyze_single_place_reviews(request: ReviewRequest):
-    """🔥 SINGLE PLACE ANALYSIS with PREPROCESSING"""
+    """- SINGLE PLACE ANALYSIS with PREPROCESSING"""
     try:
         if review_aggregator is None:
             raise HTTPException(status_code=503, detail="Review aggregator not loaded")
@@ -372,7 +389,7 @@ async def analyze_single_place_reviews(request: ReviewRequest):
         logger.info(f"📝 Processing {len(processed_reviews)} reviews for single place")
         if processing_info and any(
                 info.get('cleaning_applied') or info.get('translation_applied') for info in processing_info):
-            logger.info(f"🔄 Preprocessing applied to reviews")
+            logger.info(f"- Preprocessing applied to reviews")
 
         start_time = time.time()
 
@@ -399,18 +416,18 @@ async def analyze_single_place_reviews(request: ReviewRequest):
                 }
             }
 
-        logger.info(f"✅ Single place analysis completed in {analysis_time:.2f}s")
+        logger.info(f"- Single place analysis completed in {analysis_time:.2f}s")
 
         return result
 
     except Exception as e:
-        logger.error(f"❌ Error in single place analysis: {str(e)}")
+        logger.error(f"- Error in single place analysis: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
 
 
 @app.post("/analyze/multiple-places", response_model=Dict[str, Any])
 async def analyze_multiple_places(request: MultiPlaceRequest):
-    """🔥 FIXED MULTIPLE PLACES ANALYSIS - Now with PREPROCESSING and proper Wilson Score!"""
+    """- FIXED MULTIPLE PLACES ANALYSIS - Now with PREPROCESSING and proper Wilson Score!"""
     try:
         if place_analyzer is None:
             raise HTTPException(status_code=503, detail="Place analyzer not loaded")
@@ -418,7 +435,7 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
         places_data = []
         total_processing_info = []
 
-        logger.info(f"🔄 Starting preprocessing for {len(request.places_data)} places...")
+        logger.info(f"- Starting preprocessing for {len(request.places_data)} places...")
 
         for place in request.places_data:
             processed_reviews, processing_info = process_reviews_if_needed(place.reviews, request.processing_config)
@@ -429,7 +446,7 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
             })
 
             total_processing_info.extend(processing_info)
-            logger.debug(f"   ✅ Processed {len(processed_reviews)} reviews for {place.place_id}")
+            logger.debug(f"   - Processed {len(processed_reviews)} reviews for {place.place_id}")
 
         if total_processing_info:
             translations = sum(1 for info in total_processing_info if info.get('translation_applied', False))
@@ -437,10 +454,10 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
             languages = list(set(info.get('language_detected', 'unknown') for info in total_processing_info))
 
             logger.info(
-                f"🌐 Preprocessing summary: {cleanings}/{len(total_processing_info)} cleaned, {translations}/{len(total_processing_info)} translated")
-            logger.info(f"🗣️ Languages detected: {languages}")
+                f"- Preprocessing summary: {cleanings}/{len(total_processing_info)} cleaned, {translations}/{len(total_processing_info)} translated")
+            logger.info(f"-Languages detected: {languages}")
 
-        logger.info(f"🏢 Processing {len(places_data)} places with FIXED {request.ranking_method} ranking")
+        logger.info(f"- Processing {len(places_data)} places with FIXED {request.ranking_method} ranking")
         start_time = time.time()
 
         result = place_analyzer.analyze_place_reviews_concurrent(
@@ -451,7 +468,7 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
 
         analysis_time = time.time() - start_time
         result['api_analysis_time'] = round(analysis_time, 3)
-        result['wilson_score_status'] = "FIXED ✅"
+        result['wilson_score_status'] = "FIXED -"
 
         if total_processing_info:
             result['preprocessing_applied'] = {
@@ -468,22 +485,22 @@ async def analyze_multiple_places(request: MultiPlaceRequest):
                 }
             }
 
-        logger.info(f"✅ Multi-place analysis with FIXED Wilson Score completed in {analysis_time:.2f}s")
+        logger.info(f"- Multi-place analysis with FIXED Wilson Score completed in {analysis_time:.2f}s")
 
         return result
 
     except Exception as e:
-        logger.error(f"❌ Error in multi-place analysis: {str(e)}")
+        logger.error(f"- Error in multi-place analysis: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Multi-place analysis failed: {str(e)}")
 
 
 @app.get("/ranking-methods", response_model=Dict[str, str])
 async def get_ranking_methods():
-    """🔥 UPDATED ranking methods with FIXED Wilson Score options"""
+    """- UPDATED ranking methods with FIXED Wilson Score options"""
     return {
         "wilson_individual": "Wilson Score Individual - Uses actual review classifications (MOST ACCURATE) ⭐",
-        "wilson_weighted": "Wilson Score Weighted - Quality-weighted Wilson Score (ADVANCED) 🚀",
-        "wilson_score": "Wilson Score Fixed - Proportion-based Wilson Score (FIXED) ✅",
+        "wilson_weighted": "Wilson Score Weighted - Quality-weighted Wilson Score (ADVANCED) -",
+        "wilson_score": "Wilson Score Fixed - Proportion-based Wilson Score (FIXED) -",
         "bayesian": "Bayesian Average - Adds virtual reviews to smooth estimates",
         "confidence_weighted": "Confidence Weighted - Penalizes uncertain estimates",
         "hybrid": "Hybrid Fixed - Combines ALL methods including Wilson variants"
@@ -492,7 +509,7 @@ async def get_ranking_methods():
 
 @app.get("/preprocessing-info", response_model=Dict[str, Any])
 async def get_preprocessing_info():
-    """🔄 NEW ENDPOINT: Information about preprocessing capabilities"""
+    """- NEW ENDPOINT: Information about preprocessing capabilities"""
     return {
         "preprocessing_available": True,
         "features": {
@@ -525,9 +542,9 @@ async def get_preprocessing_info():
 
 @app.get("/wilson-score-info", response_model=Dict[str, Any])
 async def get_wilson_score_info():
-    """🔥 Wilson Score implementation info"""
+    """- Wilson Score implementation info"""
     return {
-        "wilson_score_status": "COMPLETELY FIXED ✅",
+        "wilson_score_status": "COMPLETELY FIXED -",
         "problem_before": "Binary conversion bug - all positive sentiments treated the same",
         "solution_implemented": "Three different Wilson Score methods for different use cases",
         "methods": {
@@ -569,17 +586,17 @@ async def get_model_info():
         "thread_safety": "enabled_with_reentrant_locks",
         "gpu_memory_optimization": "enabled",
         "shared_model_instance": True,
-        "wilson_score_implementation": "COMPLETELY FIXED ✅",
+        "wilson_score_implementation": "COMPLETELY FIXED -",
         "available_wilson_methods": 3,
         "default_ranking_method": "wilson_individual (most accurate)",
         "preprocessing_enabled": True,
-        "sarcasm_detection": "enabled ✅"
+        "sarcasm_detection": "enabled -"
     }
 
 
 @app.post("/debug/wilson-score-comparison")
 async def debug_wilson_score_comparison(request: MultiPlaceRequest):
-    """🔧 DEBUG ENDPOINT: Compare all Wilson Score methods side by side (with preprocessing)"""
+    """- DEBUG ENDPOINT: Compare all Wilson Score methods side by side (with preprocessing)"""
     try:
         if place_analyzer is None:
             raise HTTPException(status_code=503, detail="Place analyzer not loaded")
@@ -592,7 +609,7 @@ async def debug_wilson_score_comparison(request: MultiPlaceRequest):
                 'reviews': processed_reviews
             })
 
-        logger.info(f"🔧 DEBUG: Comparing Wilson Score methods for {len(places_data)} places")
+        logger.info(f"- DEBUG: Comparing Wilson Score methods for {len(places_data)} places")
 
         wilson_methods = ['wilson_score', 'wilson_individual', 'wilson_weighted']
         results_comparison = {}
@@ -627,13 +644,13 @@ async def debug_wilson_score_comparison(request: MultiPlaceRequest):
         return {
             'comparison_results': results_comparison,
             'places_analyzed': len(places_data),
-            'wilson_score_status': 'All methods working properly ✅',
+            'wilson_score_status': 'All methods working properly -',
             'preprocessing_applied': request.processing_config is not None,
             'recommendation': 'wilson_individual method is most accurate for review ranking'
         }
 
     except Exception as e:
-        logger.error(f"❌ Error in Wilson Score comparison: {str(e)}")
+        logger.error(f"- Error in Wilson Score comparison: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Comparison failed: {str(e)}")
 
 
@@ -653,7 +670,7 @@ async def process_sarcasm_dataset(background_tasks: BackgroundTasks):
     background_tasks.add_task(process_sarcasm_dataset_background, df, extractor)
 
     return {
-        "message": "🚀 ADVANCED sarcasm feature extraction started",
+        "message": "- ADVANCED sarcasm feature extraction started",
         "total_texts": len(df),
         "estimated_time_minutes": len(df) / 200,
         "features_extracted": {
@@ -673,21 +690,21 @@ def process_sarcasm_dataset_background(df: pd.DataFrame, extractor: SarcasmFeatu
     """🆕 Background processing of the sarcasm dataset"""
     start_time = time.time()
 
-    logger.info("🚀 Starting ADVANCED emotion feature extraction with sarcasm detection...")
+    logger.info("- Starting ADVANCED emotion feature extraction with sarcasm detection...")
     feature_results = extractor.process_batch_threaded(df['text'].tolist(), max_workers=4)
 
     features_df = pd.DataFrame(feature_results)
     features_df['sarcasm_label'] = df['label'].values
     features_df['original_text'] = df['text'].values
 
-    logger.info(f"✅ Extracted {len(features_df.columns)} total features per sample")
+    logger.info(f"- Extracted {len(features_df.columns)} total features per sample")
 
     if 'sarcasm_label' in features_df.columns:
         sarcastic_samples = features_df[features_df['sarcasm_label'] == 1]
         non_sarcastic_samples = features_df[features_df['sarcasm_label'] == 0]
 
         if len(sarcastic_samples) > 0 and len(non_sarcastic_samples) > 0:
-            logger.info("📈 SARCASM FEATURE ANALYSIS:")
+            logger.info("- SARCASM FEATURE ANALYSIS:")
             logger.info(f"   Avg incongruency (sarcastic): {sarcastic_samples['incongruency_score'].mean():.4f}")
             logger.info(f"   Avg incongruency (normal): {non_sarcastic_samples['incongruency_score'].mean():.4f}")
             logger.info(
@@ -699,9 +716,9 @@ def process_sarcasm_dataset_background(df: pd.DataFrame, extractor: SarcasmFeatu
     features_df.to_csv(output_path, index=False)
 
     processing_time = time.time() - start_time
-    logger.info(f"🎉 ADVANCED processing complete! Saved to {output_path}")
+    logger.info(f"-ADVANCED processing complete! Saved to {output_path}")
     logger.info(f"⏱️ Processing time: {processing_time:.2f} seconds")
-    logger.info(f"📊 Features per sample: {len(features_df.columns)}")
+    logger.info(f"- Features per sample: {len(features_df.columns)}")
 
     return features_df
 
@@ -723,7 +740,7 @@ async def get_sarcasm_feature_info():
             },
             "incongruency_features": {
                 "count": 4,
-                "description": "🎯 KEY SARCASM INDICATORS - Emotional contradictions",
+                "description": "- KEY SARCASM INDICATORS - Emotional contradictions",
                 "examples": ["incongruency_score", "emotional_flatness", "peak_sharpness", "emotional_contradiction"]
             },
             "context_contrasts": {
@@ -772,7 +789,7 @@ async def check_cuda_status():
 if __name__ == "__main__":
     import uvicorn
 
-    logger.info("🚀 Starting FIXED Wilson Score Review Analysis API with Preprocessing + Sarcasm Detection")
+    logger.info("- Starting FIXED Wilson Score Review Analysis API with Preprocessing + Sarcasm Detection")
 
     uvicorn.run(
         "app:app",

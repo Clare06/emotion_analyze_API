@@ -9,14 +9,14 @@ logger = logging.getLogger(__name__)
 
 class ReviewProcessor:
     """
-    🚀 REVIEW PROCESSING UTILITIES
+    REVIEW PROCESSING UTILITIES
 
     Handles text cleaning and multi-language support with configurable strategies
     """
 
     def __init__(self,
                  translate_strategy: str = "translate_all",  # "translate_all" or "preserve_local"
-                 preserve_languages: List[str] = ["ta", "si"],  # Tamil and Sinhala
+                 preserve_languages=None,  # Tamil and Sinhala
                  enable_translation: bool = True):
         """
         Initialize Review Processor
@@ -26,6 +26,8 @@ class ReviewProcessor:
             preserve_languages: Languages to preserve when using "preserve_local"
             enable_translation: Master switch for translation
         """
+        if preserve_languages is None:
+            preserve_languages = ["ta", "si"]
         self.translate_strategy = translate_strategy
         self.preserve_languages = preserve_languages
         self.enable_translation = enable_translation
@@ -33,14 +35,14 @@ class ReviewProcessor:
         # Initialize translator
         self.translator = GoogleTranslator(source='auto', target='en') if enable_translation else None
 
-        logger.info(f"🌐 ReviewProcessor initialized:")
+        logger.info(f"- ReviewProcessor initialized:")
         logger.info(f"   Strategy: {translate_strategy}")
         logger.info(f"   Preserve: {preserve_languages}")
         logger.info(f"   Translation: {enable_translation}")
 
     def clean_review_text(self, text: str, preserve_case: bool = True) -> str:
         """
-        🧹 CLEAN REVIEW TEXT
+        CLEAN REVIEW TEXT
 
         Removes emojis, unwanted characters, but preserves case and essential punctuation
         """
@@ -84,7 +86,7 @@ class ReviewProcessor:
 
     def detect_language(self, text: str) -> str:
         """
-        🔍 DETECT LANGUAGE OF TEXT
+        DETECT LANGUAGE OF TEXT
 
         Returns language code (en, ta, si, etc.)
         """
@@ -112,12 +114,12 @@ class ReviewProcessor:
             return "en"
 
         except Exception as e:
-            logger.warning(f"⚠️ Language detection failed: {e}")
+            logger.warning(f"- Language detection failed: {e}")
             return "unknown"
 
     def process_single_review(self, review_text: str) -> Dict[str, Any]:
         """
-        🔄 PROCESS SINGLE REVIEW
+        PROCESS SINGLE REVIEW
 
         Applies cleaning + translation strategy
         """
@@ -159,7 +161,7 @@ class ReviewProcessor:
                     # Tamil/Sinhala go directly to model
 
             except Exception as e:
-                logger.warning(f"⚠️ Translation failed for text: {cleaned_text[:50]}... Error: {e}")
+                logger.warning(f"- Translation failed for text: {cleaned_text[:50]}... Error: {e}")
                 # Keep original cleaned text if translation fails
 
         return {
@@ -173,14 +175,14 @@ class ReviewProcessor:
 
     def process_reviews_batch(self, reviews: List[str]) -> Tuple[List[str], List[Dict]]:
         """
-        📦 PROCESS BATCH OF REVIEWS
+         PROCESS BATCH OF REVIEWS
 
         Returns: (processed_texts, processing_info)
         """
         processed_texts = []
         processing_info = []
 
-        logger.info(f"🔄 Processing batch of {len(reviews)} reviews")
+        logger.info(f"- Processing batch of {len(reviews)} reviews")
 
         for i, review in enumerate(reviews):
             result = self.process_single_review(review)
@@ -198,7 +200,7 @@ class ReviewProcessor:
         translations = sum(1 for info in processing_info if info['translation_applied'])
         cleanings = sum(1 for info in processing_info if info['cleaning_applied'])
 
-        logger.info(f"✅ Batch processing complete:")
+        logger.info(f"- Batch processing complete:")
         logger.info(f"   Languages detected: {dict(Counter(languages))}")
         logger.info(f"   Translations applied: {translations}/{len(reviews)}")
         logger.info(f"   Cleanings applied: {cleanings}/{len(reviews)}")
@@ -206,7 +208,7 @@ class ReviewProcessor:
         return processed_texts, processing_info
 
 
-# 🚀 CONVENIENCE FUNCTIONS
+# CONVENIENCE FUNCTIONS
 
 def clean_reviews_simple(reviews: List[str]) -> List[str]:
     """Simple cleaning without translation"""
@@ -225,65 +227,13 @@ def clean_and_translate_all(reviews: List[str]) -> Tuple[List[str], List[Dict]]:
 
 
 def clean_and_preserve_local(reviews: List[str],
-                             preserve_langs: List[str] = ["ta", "si"]) -> Tuple[List[str], List[Dict]]:
+                             preserve_langs=None) -> Tuple[List[str], List[Dict]]:
     """Clean and translate, but preserve Tamil/Sinhala"""
+    if preserve_langs is None:
+        preserve_langs = ["ta", "si"]
     processor = ReviewProcessor(
         translate_strategy="preserve_local",
         preserve_languages=preserve_langs,
         enable_translation=True
     )
     return processor.process_reviews_batch(reviews)
-
-
-# 🧪 TESTING SECTION
-if __name__ == "__main__":
-    from collections import Counter
-
-    # Test data with different languages and emojis
-    test_reviews = [
-        "Amazing food! 😍🍕 Really loved it ❤️",
-        "சுவையான உணவு! மிகவும் நல்லது 👍",
-        "ගොඩක් රසයි! හරිම ලස්සනයි 🎉",
-        "Terrible service 😠💔 Never coming back!",
-        "Average experience, nothing special... 🤷‍♂️",
-    ]
-
-    print("🧪 TESTING REVIEW PROCESSOR")
-    print("=" * 50)
-
-    # Test 1: Clean only
-    print("\n1️⃣ CLEAN ONLY:")
-    clean_processor = ReviewProcessor(enable_translation=False)
-    for review in test_reviews[:2]:
-        result = clean_processor.process_single_review(review)
-        print(f"Original: {review}")
-        print(f"Cleaned:  {result['processed_text']}")
-        print(f"Language: {result['language_detected']}")
-        print("-" * 30)
-
-    # Test 2: Translate all
-    print("\n2️⃣ TRANSLATE ALL TO ENGLISH:")
-    translate_all_processor = ReviewProcessor(
-        translate_strategy="translate_all",
-        enable_translation=True
-    )
-    processed_all, info_all = translate_all_processor.process_reviews_batch(test_reviews)
-    for i, (original, processed, info) in enumerate(zip(test_reviews, processed_all, info_all)):
-        print(f"Review {i + 1}:")
-        print(f"  Original: {original}")
-        print(f"  Processed: {processed}")
-        print(f"  Language: {info['language_detected']}, Translated: {info['translation_applied']}")
-
-    # Test 3: Preserve Tamil/Sinhala
-    print("\n3️⃣ PRESERVE TAMIL/SINHALA:")
-    preserve_processor = ReviewProcessor(
-        translate_strategy="preserve_local",
-        preserve_languages=["ta", "si"],
-        enable_translation=True
-    )
-    processed_preserve, info_preserve = preserve_processor.process_reviews_batch(test_reviews)
-    for i, (original, processed, info) in enumerate(zip(test_reviews, processed_preserve, info_preserve)):
-        print(f"Review {i + 1}:")
-        print(f"  Original: {original}")
-        print(f"  Processed: {processed}")
-        print(f"  Language: {info['language_detected']}, Translated: {info['translation_applied']}")

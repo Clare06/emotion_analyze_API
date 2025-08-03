@@ -5,12 +5,20 @@ from dataclasses import dataclass
 from typing import List, Dict, Any, Tuple
 import math
 import numpy as np
+import torch
 from scipy import stats
 import time
 import logging
 from review_array_analysis import AdvancedReviewAggregator
 
 logger = logging.getLogger(__name__)
+
+
+# - Torch Optimizations for GPU (Added for better performance and VRAM usage)
+if torch.cuda.is_available():
+    torch.backends.cudnn.benchmark = True  # Auto-optimizes for your GPU
+    torch.backends.cudnn.enabled = True
+    torch.backends.cuda.matmul.allow_tf32 = True  # Faster matmul on Ampere GPUs like RTX 4050
 
 
 @dataclass
@@ -23,7 +31,7 @@ class PlaceReviewData:
 
 class PlaceRankingAnalyzer:
     """
-    🚀 COMPLETELY FIXED CONCURRENT PLACE ANALYZER
+    - COMPLETELY FIXED CONCURRENT PLACE ANALYZER
 
     Now with PROPER Wilson Score implementations that actually work!
     """
@@ -43,17 +51,17 @@ class PlaceRankingAnalyzer:
         self.POSITIVE_THRESHOLD = 0.1  # Reviews above this are "positive"
         self.NEGATIVE_THRESHOLD = -0.1  # Reviews below this are "negative"
 
-        logger.info(f"🔧 PlaceRankingAnalyzer initialized with {self.max_workers} workers")
+        logger.info(f"- PlaceRankingAnalyzer initialized with {self.max_workers} workers")
 
     def analyze_place_reviews_concurrent(self, places_data: List[Dict[str, Any]],
                                          ranking_method='wilson_individual',
                                          return_detailed=True) -> Dict[str, Any]:
-        """🚀 MAIN CONCURRENT ANALYSIS - NOW WITH FIXED WILSON SCORE!"""
+        """- MAIN CONCURRENT ANALYSIS - NOW WITH FIXED WILSON SCORE!"""
         if not places_data:
             return {'error': 'No places data provided'}
 
-        logger.info(f"🏢 Analyzing {len(places_data)} places concurrently with {self.max_workers} workers")
-        logger.info(f"📊 Ranking method: {ranking_method}")
+        logger.info(f"- Analyzing {len(places_data)} places concurrently with {self.max_workers} workers")
+        logger.info(f"- Ranking method: {ranking_method}")
 
         # Prepare data
         place_review_objects = []
@@ -67,7 +75,7 @@ class PlaceRankingAnalyzer:
 
         # Log review distribution
         review_counts = [p.review_count for p in place_review_objects]
-        logger.info(f"📈 Review distribution - Min: {min(review_counts)}, Max: {max(review_counts)}, "
+        logger.info(f"- Review distribution - Min: {min(review_counts)}, Max: {max(review_counts)}, "
                     f"Mean: {np.mean(review_counts):.1f}")
 
         # Concurrent analysis
@@ -78,9 +86,9 @@ class PlaceRankingAnalyzer:
         if not analyzed_places:
             return {'error': 'No places could be analyzed successfully'}
 
-        logger.info(f"⚡ Analysis completed in {analysis_time:.2f} seconds")
+        logger.info(f"- Analysis completed in {analysis_time:.2f} seconds")
 
-        # 🔥 APPLY FIXED STATISTICAL RANKING
+        # - APPLY FIXED STATISTICAL RANKING
         ranked_places = self._apply_statistical_ranking_fixed(analyzed_places, ranking_method)
         overall_stats = self._calculate_overall_statistics(analyzed_places)
 
@@ -103,8 +111,8 @@ class PlaceRankingAnalyzer:
             'ranking_explanation': self._get_ranking_explanation(ranking_method)
         }
 
-        # 🎯 DETAILED LOGGING OF RESULTS
-        logger.info(f"\n🏆 TOP 5 PLACES ({ranking_method}):")
+        # - DETAILED LOGGING OF RESULTS
+        logger.info(f"\n- TOP 5 PLACES ({ranking_method}):")
         for i, place in enumerate(ranked_places[:5], 1):
             details = place.get('ranking_method_details', {})
 
@@ -131,28 +139,28 @@ class PlaceRankingAnalyzer:
                 future = executor.submit(self._analyze_single_place_safe, place_obj)
                 future_to_place[future] = place_obj
 
-            logger.info(f"📤 Submitted {len(future_to_place)} analysis tasks")
+            logger.info(f"- Submitted {len(future_to_place)} analysis tasks")
 
             completed_count = 0
             for future in as_completed(future_to_place):
                 place_obj = future_to_place[future]
                 completed_count += 1
 
-                logger.debug(f"📍 Completed {completed_count}/{len(place_objects)}: {place_obj.place_id}")
+                logger.debug(f"- Completed {completed_count}/{len(place_objects)}: {place_obj.place_id}")
 
                 try:
                     result = future.result(timeout=120)
                     if result and 'error' not in result:
                         analyzed_places.append(result)
-                        logger.debug(f"✅ Successfully analyzed {place_obj.place_id}")
+                        logger.debug(f"- Successfully analyzed {place_obj.place_id}")
                     else:
                         logger.warning(
-                            f"⚠️ Failed to analyze {place_obj.place_id}: {result.get('error', 'Unknown error')}")
+                            f"- Failed to analyze {place_obj.place_id}: {result.get('error', 'Unknown error')}")
 
                 except Exception as e:
-                    logger.error(f"❌ Exception analyzing {place_obj.place_id}: {str(e)}")
+                    logger.error(f"- Exception analyzing {place_obj.place_id}: {str(e)}")
 
-        logger.info(f"✅ Successfully analyzed {len(analyzed_places)}/{len(place_objects)} places")
+        logger.info(f"- Successfully analyzed {len(analyzed_places)}/{len(place_objects)} places")
         return analyzed_places
 
     def _analyze_single_place_safe(self, place_obj: PlaceReviewData) -> Dict[str, Any]:
@@ -160,20 +168,20 @@ class PlaceRankingAnalyzer:
         thread_id = threading.current_thread().ident
 
         try:
-            logger.debug(f"🧵 Thread {thread_id} - Starting analysis of {place_obj.place_id}")
+            logger.debug(f"- Thread {thread_id} - Starting analysis of {place_obj.place_id}")
             start_time = time.time()
 
             # Use thread-safe aggregator method with DETAILED results (needed for Wilson Score)
             analysis_result = self.aggregator.aggregate_reviews_sentiment(
                 reviews=place_obj.reviews,
-                return_detailed=True,  # 🔥 CRITICAL: We need individual review data!
+                return_detailed=True,  
                 outlier_detection=True,
                 min_confidence=0.0
             )
 
             if 'error' in analysis_result:
                 logger.error(
-                    f"❌ Thread {thread_id} - Analysis failed for {place_obj.place_id}: {analysis_result['error']}")
+                    f"- Thread {thread_id} - Analysis failed for {place_obj.place_id}: {analysis_result['error']}")
                 return {'error': f"Analysis failed for {place_obj.place_id}"}
 
             base_score = analysis_result['final_sentiment_score']
@@ -185,7 +193,7 @@ class PlaceRankingAnalyzer:
             )
 
             analysis_time = time.time() - start_time
-            logger.debug(f"✅ Thread {thread_id} - Completed {place_obj.place_id} in {analysis_time:.2f}s")
+            logger.debug(f"- Thread {thread_id} - Completed {place_obj.place_id} in {analysis_time:.2f}s")
 
             return {
                 'place_id': place_obj.place_id,
@@ -199,11 +207,11 @@ class PlaceRankingAnalyzer:
                 'thread_id': thread_id,
                 'analysis_time': round(analysis_time, 3),
                 **additional_metrics,
-                'full_analysis': analysis_result  # 🔥 CRITICAL: Keep full analysis for Wilson Score
+                'full_analysis': analysis_result
             }
 
         except Exception as e:
-            logger.error(f"❌ Thread {thread_id} - Exception analyzing {place_obj.place_id}: {str(e)}")
+            logger.error(f" Thread {thread_id} - Exception analyzing {place_obj.place_id}: {str(e)}")
             return {'error': f"Exception analyzing {place_obj.place_id}: {str(e)}"}
 
     def _calculate_additional_metrics(self, place_obj: PlaceReviewData,
@@ -227,8 +235,8 @@ class PlaceRankingAnalyzer:
         }
 
     def _apply_statistical_ranking_fixed(self, analyzed_places: List[Dict], method: str) -> List[Dict]:
-        """🔥 FIXED STATISTICAL RANKING WITH ALL WILSON SCORE VARIANTS"""
-        logger.info(f"📊 Applying {method} ranking to {len(analyzed_places)} places...")
+        """FIXED STATISTICAL RANKING WITH ALL WILSON SCORE VARIANTS"""
+        logger.info(f"- Applying {method} ranking to {len(analyzed_places)} places...")
 
         if method == 'wilson_score':
             return self._wilson_score_ranking_fixed(analyzed_places)
@@ -243,24 +251,24 @@ class PlaceRankingAnalyzer:
         elif method == 'hybrid':
             return self._hybrid_ranking_fixed(analyzed_places)
         else:
-            logger.warning("⚠️ Unknown ranking method, using simple sort")
+            logger.warning("⚠ Unknown ranking method, using simple sort")
             return sorted(analyzed_places, key=lambda x: x['base_sentiment_score'], reverse=True)
 
     def _wilson_score_ranking_fixed(self, places: List[Dict]) -> List[Dict]:
         """
-        🔥 FIXED WILSON SCORE - Proportion-Based Method
+         FIXED WILSON SCORE - Proportion-Based Method
 
         Converts sentiment scores [-1, +1] to proportions [0, 1] and applies Wilson Score.
         This fixes the binary conversion bug!
         """
-        logger.info("📊 Applying FIXED Wilson Score (Proportion Method)...")
+        logger.info("- Applying FIXED Wilson Score (Proportion Method)...")
         scored_places = []
 
         for place in places:
             base_score = place['base_sentiment_score']  # -1 to +1
             review_count = place['review_count']
 
-            # 🔥 FIX: Convert sentiment to meaningful proportion
+            #  FIX: Convert sentiment to meaningful proportion
             # -1.0 → 0.0 (0% positive)
             #  0.0 → 0.5 (50% positive)
             # +1.0 → 1.0 (100% positive)
@@ -290,19 +298,19 @@ class PlaceRankingAnalyzer:
 
     def _wilson_score_ranking_individual(self, places: List[Dict]) -> List[Dict]:
         """
-        🔥 WILSON SCORE - Individual Review Method (MOST ACCURATE!)
+         WILSON SCORE - Individual Review Method (MOST ACCURATE!)
 
         Uses actual individual review classifications instead of aggregated scores.
         This is the gold standard for review-based Wilson Score!
         """
-        logger.info("📊 Applying Wilson Score (Individual Review Method - MOST ACCURATE)...")
+        logger.info("- Applying Wilson Score (Individual Review Method - MOST ACCURATE)...")
         scored_places = []
 
         for place in places:
             individual_reviews = place.get('full_analysis', {}).get('individual_reviews', [])
 
             if not individual_reviews:
-                logger.warning(f"⚠️ No individual reviews found for {place['place_id']}")
+                logger.warning(f"⚠ No individual reviews found for {place['place_id']}")
                 place['final_score'] = 0.0
                 place['ranking_method_details'] = {
                     'method': 'wilson_individual',
@@ -363,19 +371,19 @@ class PlaceRankingAnalyzer:
 
     def _wilson_score_ranking_weighted(self, places: List[Dict]) -> List[Dict]:
         """
-        🔥 WILSON SCORE - Quality Weighted Method (ADVANCED!)
+         WILSON SCORE - Quality Weighted Method (ADVANCED!)
 
         Weights reviews by their quality scores before applying Wilson Score.
         High-quality positive reviews count more than low-quality ones.
         """
-        logger.info("📊 Applying Wilson Score (Quality Weighted Method - ADVANCED)...")
+        logger.info(" Applying Wilson Score (Quality Weighted Method - ADVANCED)...")
         scored_places = []
 
         for place in places:
             individual_reviews = place.get('full_analysis', {}).get('individual_reviews', [])
 
             if not individual_reviews:
-                logger.warning(f"⚠️ No individual reviews found for {place['place_id']}")
+                logger.warning(f"- No individual reviews found for {place['place_id']}")
                 place['final_score'] = 0.0
                 place['ranking_method_details'] = {
                     'method': 'wilson_weighted',
@@ -441,7 +449,7 @@ class PlaceRankingAnalyzer:
 
     def _bayesian_ranking(self, places: List[Dict]) -> List[Dict]:
         """Bayesian average ranking (unchanged but improved logging)"""
-        logger.info("📊 Applying Bayesian Average ranking...")
+        logger.info("- Applying Bayesian Average ranking...")
         scored_places = []
 
         for place in places:
@@ -469,7 +477,7 @@ class PlaceRankingAnalyzer:
 
     def _confidence_weighted_ranking(self, places: List[Dict]) -> List[Dict]:
         """Confidence-weighted ranking (unchanged but improved logging)"""
-        logger.info("📊 Applying Confidence Weighted ranking...")
+        logger.info("- Applying Confidence Weighted ranking...")
         scored_places = []
 
         for place in places:
@@ -493,9 +501,9 @@ class PlaceRankingAnalyzer:
 
     def _hybrid_ranking_fixed(self, places: List[Dict]) -> List[Dict]:
         """
-        🔥 FIXED HYBRID RANKING - Now includes all Wilson Score variants
+        - FIXED HYBRID RANKING - Now includes all Wilson Score variants
         """
-        logger.info("📊 Applying FIXED Hybrid ranking (includes all Wilson variants)...")
+        logger.info("- Applying FIXED Hybrid ranking (includes all Wilson variants)...")
 
         # Calculate all ranking methods
         wilson_fixed_places = self._wilson_score_ranking_fixed([p.copy() for p in places])
@@ -546,7 +554,7 @@ class PlaceRankingAnalyzer:
 
     def _calculate_wilson_score(self, successes: float, trials: float, confidence: float) -> float:
         """
-        🔥 ENHANCED WILSON SCORE CALCULATION
+        - ENHANCED WILSON SCORE CALCULATION
 
         Now supports fractional successes (for proportion-based calculations)
         and includes better error handling.
@@ -577,7 +585,7 @@ class PlaceRankingAnalyzer:
             return max(0.0, min(1.0, wilson_score))
 
         except (ValueError, ZeroDivisionError) as e:
-            logger.warning(f"⚠️ Wilson Score calculation error: {e}, returning 0.0")
+            logger.warning(f"⚠ Wilson Score calculation error: {e}, returning 0.0")
             return 0.0
 
     def _get_ranking_explanation(self, method: str) -> str:
@@ -619,12 +627,12 @@ class PlaceRankingAnalyzer:
         }
 
 
-# 🔥 UPDATED CONVENIENCE FUNCTION
+#  UPDATED CONVENIENCE FUNCTION
 def analyze_multiple_places(places_data: List[Dict[str, Any]],
                             ranking_method='wilson_individual',  # Changed default!
                             max_workers=3) -> Dict[str, Any]:
     """
-    🔥 UPDATED CONVENIENCE FUNCTION with better default
+    - UPDATED CONVENIENCE FUNCTION with better default
 
     Now defaults to 'wilson_individual' which is the most accurate method!
     """
@@ -642,92 +650,92 @@ def analyze_multiple_places(places_data: List[Dict[str, Any]],
     )
 
 
-# 🧪 COMPREHENSIVE TESTING SECTION
-if __name__ == "__main__":
-    # Test data with DIFFERENT sentiment scores to verify Wilson Score fixes
-    test_places_data = [
-        {
-            'place_id': 'excellent_restaurant',
-            'reviews': [
-                'Amazing food and service, really enjoyed our time here. The staff was friendly and the ambiance was perfect.',
-                'Outstanding experience! The seafood was fresh and delicious. Highly recommend for special occasions.',
-                'Great place for family dining. Everything was perfect from start to finish.',
-                'Excellent quality food and reasonable prices. Will definitely come back again.',
-                'Perfect restaurant! Great atmosphere, delicious food, and wonderful service.'
-            ]
-        },
-        {
-            'place_id': 'average_restaurant',
-            'reviews': [
-                'The food was okay, nothing special but decent enough.',
-                'Average experience. Service was slow but food quality was acceptable.',
-                'Not bad, not great. Just average in every way.',
-                'Decent place for a quick meal. Nothing to write home about.',
-                'It was fine. Met expectations but nothing more.'
-            ]
-        },
-        {
-            'place_id': 'poor_restaurant',
-            'reviews': [
-                'Terrible experience. Food was cold, service was slow, and the place was dirty.',
-                'Worst restaurant ever! The staff was rude and didn\'t care about complaints.',
-                'Awful food quality and overpriced. Would never recommend this place.',
-                'Very disappointing. Nothing was good about this experience.',
-                'Poor service, bad food, and unclean environment. Stay away!'
-            ]
-        }
-    ]
-
-    print("🚀 TESTING FIXED WILSON SCORE IMPLEMENTATIONS")
-    print("=" * 80)
-
-    # Test all Wilson Score methods
-    wilson_methods = ['wilson_score', 'wilson_individual', 'wilson_weighted']
-
-    for method in wilson_methods:
-        print(f"\n🔍 Testing {method.upper().replace('_', ' ')}:")
-        print("-" * 50)
-
-        results = analyze_multiple_places(
-            places_data=test_places_data,
-            ranking_method=method,
-            max_workers=2
-        )
-
-        if 'error' not in results:
-            print(f"✅ Results for {method}:")
-            for i, place in enumerate(results['ranked_places'], 1):
-                details = place['ranking_method_details']
-
-                if 'positive_rate' in details:
-                    extra_info = f"({details['positive_rate']:.1%} positive)"
-                elif 'positive_proportion' in details:
-                    extra_info = f"({details['positive_proportion']:.1%} positive)"
-                else:
-                    extra_info = ""
-
-                print(f"   {i}. {place['place_id']}: {place['final_score']:.4f} {extra_info}")
-                print(f"      Base sentiment: {place['base_sentiment_score']:.3f}")
-
-                if i == 1:  # Show details for top place
-                    print(f"      Method details: {details.get('explanation', 'N/A')}")
-        else:
-            print(f"❌ Error with {method}: {results['error']}")
-
-    # Test other methods for comparison
-    print(f"\n🔍 COMPARISON WITH OTHER METHODS:")
-    print("-" * 50)
-
-    other_methods = ['bayesian', 'confidence_weighted', 'hybrid']
-
-    for method in other_methods:
-        results = analyze_multiple_places(
-            places_data=test_places_data,
-            ranking_method=method,
-            max_workers=2
-        )
-
-        if 'error' not in results:
-            print(f"\n{method.upper()}:")
-            for i, place in enumerate(results['ranked_places'], 1):
-                print(f"   {i}. {place['place_id']}: {place['final_score']:.4f}")
+# # - COMPREHENSIVE TESTING SECTION
+# if __name__ == "__main__":
+#     # Test data with DIFFERENT sentiment scores to verify Wilson Score fixes
+#     test_places_data = [
+#         {
+#             'place_id': 'excellent_restaurant',
+#             'reviews': [
+#                 'Amazing food and service, really enjoyed our time here. The staff was friendly and the ambiance was perfect.',
+#                 'Outstanding experience! The seafood was fresh and delicious. Highly recommend for special occasions.',
+#                 'Great place for family dining. Everything was perfect from start to finish.',
+#                 'Excellent quality food and reasonable prices. Will definitely come back again.',
+#                 'Perfect restaurant! Great atmosphere, delicious food, and wonderful service.'
+#             ]
+#         },
+#         {
+#             'place_id': 'average_restaurant',
+#             'reviews': [
+#                 'The food was okay, nothing special but decent enough.',
+#                 'Average experience. Service was slow but food quality was acceptable.',
+#                 'Not bad, not great. Just average in every way.',
+#                 'Decent place for a quick meal. Nothing to write home about.',
+#                 'It was fine. Met expectations but nothing more.'
+#             ]
+#         },
+#         {
+#             'place_id': 'poor_restaurant',
+#             'reviews': [
+#                 'Terrible experience. Food was cold, service was slow, and the place was dirty.',
+#                 'Worst restaurant ever! The staff was rude and didn\'t care about complaints.',
+#                 'Awful food quality and overpriced. Would never recommend this place.',
+#                 'Very disappointing. Nothing was good about this experience.',
+#                 'Poor service, bad food, and unclean environment. Stay away!'
+#             ]
+#         }
+#     ]
+#
+#     print("- TESTING FIXED WILSON SCORE IMPLEMENTATIONS")
+#     print("=" * 80)
+#
+#     # Test all Wilson Score methods
+#     wilson_methods = ['wilson_score', 'wilson_individual', 'wilson_weighted']
+#
+#     for method in wilson_methods:
+#         print(f"\n- Testing {method.upper().replace('_', ' ')}:")
+#         print("-" * 50)
+#
+#         results = analyze_multiple_places(
+#             places_data=test_places_data,
+#             ranking_method=method,
+#             max_workers=2
+#         )
+#
+#         if 'error' not in results:
+#             print(f"- Results for {method}:")
+#             for i, place in enumerate(results['ranked_places'], 1):
+#                 details = place['ranking_method_details']
+#
+#                 if 'positive_rate' in details:
+#                     extra_info = f"({details['positive_rate']:.1%} positive)"
+#                 elif 'positive_proportion' in details:
+#                     extra_info = f"({details['positive_proportion']:.1%} positive)"
+#                 else:
+#                     extra_info = ""
+#
+#                 print(f"   {i}. {place['place_id']}: {place['final_score']:.4f} {extra_info}")
+#                 print(f"      Base sentiment: {place['base_sentiment_score']:.3f}")
+#
+#                 if i == 1:  # Show details for top place
+#                     print(f"      Method details: {details.get('explanation', 'N/A')}")
+#         else:
+#             print(f"- Error with {method}: {results['error']}")
+#
+#     # Test other methods for comparison
+#     print(f"\n- COMPARISON WITH OTHER METHODS:")
+#     print("-" * 50)
+#
+#     other_methods = ['bayesian', 'confidence_weighted', 'hybrid']
+#
+#     for method in other_methods:
+#         results = analyze_multiple_places(
+#             places_data=test_places_data,
+#             ranking_method=method,
+#             max_workers=2
+#         )
+#
+#         if 'error' not in results:
+#             print(f"\n{method.upper()}:")
+#             for i, place in enumerate(results['ranked_places'], 1):
+#                 print(f"   {i}. {place['place_id']}: {place['final_score']:.4f}")

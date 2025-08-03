@@ -1,4 +1,6 @@
 import threading
+from typing import List
+
 import pandas as pd
 import torch
 import numpy as np
@@ -20,6 +22,12 @@ load_dotenv()
 
 # Device configuration
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+# - Torch Optimizations for GPU (Added for better performance and VRAM usage)
+if torch.cuda.is_available():
+    torch.backends.cudnn.benchmark = True  # Auto-optimizes for your GPU
+    torch.backends.cudnn.enabled = True
+    torch.backends.cuda.matmul.allow_tf32 = True  # Faster matmul on Ampere GPUs like RTX 4050
 
 # Emotion labels with their optimal thresholds
 OPTIMAL_THRESHOLDS = {
@@ -58,7 +66,7 @@ emotion_labels = list(OPTIMAL_THRESHOLDS.keys())
 class OptimizedEmotionPredictor:
     """Thread-safe emotion prediction with proper resource management"""
 
-    def __init__(self, model_path=None):
+    def __init__(self, model_path=None, default_batch_size=8):
         if model_path is None:
             model_path = os.getenv("MODEL_PATH")
             if not model_path:
@@ -67,6 +75,7 @@ class OptimizedEmotionPredictor:
         self.model_path = model_path
         self.model = None
         self.tokenizer = None
+        self.default_batch_size = default_batch_size
 
         # 🔒 CRITICAL: Single lock for ALL model operations
         self._model_lock = threading.RLock()  # Reentrant lock
@@ -78,12 +87,12 @@ class OptimizedEmotionPredictor:
 
     def load_model(self):
         """Load model with proper error handling"""
-        logger.info(f"🚀 Loading model from: {self.model_path}")
+        logger.info(f"- Loading model from: {self.model_path}")
 
         try:
             # Load tokenizer first
             self.tokenizer = XLMRobertaTokenizer.from_pretrained(self.model_path)
-            logger.info("✅ Tokenizer loaded successfully!")
+            logger.info("- Tokenizer loaded successfully!")
 
             # Load model with multiple fallback strategies
             model_loaded = False
@@ -100,11 +109,11 @@ class OptimizedEmotionPredictor:
                     self.model = XLMRobertaForSequenceClassification.from_pretrained(
                         self.model_path, **kwargs
                     )
-                    logger.info(f"✅ Model loaded with strategy {i}!")
+                    logger.info(f"- Model loaded with strategy {i}!")
                     model_loaded = True
                     break
                 except Exception as e:
-                    logger.warning(f"⚠️ Strategy {i} failed: {str(e)}")
+                    logger.warning(f"- Strategy {i} failed: {str(e)}")
 
             if not model_loaded:
                 raise Exception("All model loading strategies failed!")
@@ -112,13 +121,13 @@ class OptimizedEmotionPredictor:
             self.model.to(device)
             self.model.eval()
 
-            # 🔥 CRITICAL: Disable gradient computation globally
+            # - CRITICAL: Disable gradient computation globally
             torch.set_grad_enabled(False)
 
-            logger.info(f"✅ Model loaded on {device} and ready for inference!")
+            logger.info(f"- Model loaded on {device} and ready for inference!")
 
         except Exception as e:
-            logger.error(f"❌ Model loading failed: {str(e)}")
+            logger.error(f"- Model loading failed: {str(e)}")
             raise
 
     def predict_sentence_emotion_thread_safe(self, text):
@@ -136,7 +145,7 @@ class OptimizedEmotionPredictor:
             with self._model_lock:
                 # Add thread info for debugging
                 thread_id = threading.current_thread().ident
-                logger.debug(f"🧵 Thread {thread_id} processing: {text[:50]}...")
+                logger.debug(f"- Thread {thread_id} processing: {text[:50]}...")
 
                 start_time = time.time()
 
@@ -164,14 +173,54 @@ class OptimizedEmotionPredictor:
                     torch.cuda.empty_cache()
 
                 inference_time = time.time() - start_time
-                logger.debug(f"✅ Thread {thread_id} completed in {inference_time:.3f}s")
+                logger.debug(f"- Thread {thread_id} completed in {inference_time:.3f}s")
 
                 return probabilities
 
         except Exception as e:
             thread_id = threading.current_thread().ident
-            logger.error(f"❌ Thread {thread_id} inference error: {str(e)}")
+            logger.error(f"- Thread {thread_id} inference error: {str(e)}")
             return np.zeros(len(emotion_labels))
+
+    # 🔒 NEW: Batch prediction method (thread-safe, uses more VRAM for speed)
+    def predict_batch_emotion_thread_safe(self, texts: List[str]) -> List[np.ndarray]:
+        """Batch prediction for multiple texts - uses more VRAM for speed"""
+        if not texts:
+            return []
+
+        with self._model_lock:
+            # Add thread info for debugging
+            thread_id = threading.current_thread().ident
+            logger.debug(f"- Thread {thread_id} batch processing {len(texts)} texts")
+
+            start_time = time.time()
+
+            # Tokenize batch
+            encoding = self.tokenizer(
+                texts,
+                truncation=True,
+                padding='max_length',
+                max_length=512,
+                return_tensors="pt"
+            )
+            input_ids = encoding['input_ids'].to(device)
+            attention_mask = encoding['attention_mask'].to(device)
+
+            # Model inference
+            with torch.no_grad():
+                outputs = self.model(input_ids=input_ids, attention_mask=attention_mask)
+                logits = outputs.logits
+                probabilities = torch.sigmoid(logits).cpu().numpy()  # [batch_size, 27]
+
+            # Clean up
+            del input_ids, attention_mask, outputs, logits
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+            inference_time = time.time() - start_time
+            logger.debug(f"- Thread {thread_id} batch completed in {inference_time:.3f}s")
+
+            return [probs for probs in probabilities]  # List of arrays
 
     def predict_sentence_emotion(self, text):
         """Wrapper for backward compatibility"""
@@ -183,7 +232,7 @@ class OptimizedEmotionPredictor:
             translated = GoogleTranslator(source='ta', target='en').translate(text)
             return translated
         except Exception as e:
-            logger.warning(f"⚠️ Translation failed: {e}")
+            logger.warning(f"- Translation failed: {e}")
             return text
 
     def split_into_sentences(self, text, max_token_length=512):
@@ -247,7 +296,7 @@ class OptimizedEmotionPredictor:
         if translation:
             paragraph = self.translate_tamil_to_english(paragraph)
             if verbose:
-                logger.info(f"🌐 Thread {thread_id} - Translated text: {paragraph}")
+                logger.info(f"- Thread {thread_id} - Translated text: {paragraph}")
 
         sentences = self.split_into_sentences(paragraph)
         all_probs = []
@@ -332,7 +381,7 @@ class OptimizedEmotionPredictor:
             sentence_count = len(sent_tokenize(text))
             use_paragraph_mode = word_count > 20 or sentence_count > 2
 
-        logger.debug(f"🧵 Thread {thread_id} - Analyzing text (paragraph_mode: {use_paragraph_mode})")
+        logger.debug(f"- Thread {thread_id} - Analyzing text (paragraph_mode: {use_paragraph_mode})")
 
         if use_paragraph_mode:
             return self.predict_paragraph_emotions(text, verbose=False)
